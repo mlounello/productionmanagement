@@ -34,7 +34,7 @@ export async function loadOperationsDashboard(projects: OperationsProject[], now
 
   const [settingsResult, publicityResult, rolesResult, assignmentsResult, googleSettingsResult, auditionsResult, communicationsResult, calendarResult, linksResult, budgetLinksResult] = await Promise.all([
     supabase.from("project_publicity_settings").select("project_id, bio_due_on, headshot_due_on").in("project_id", projectIds),
-    supabase.from("project_publicity_submissions").select("id, project_id, person_id, credited_name, bio, headshot_url, status, playbill_sync_status, playbill_sync_error, people(full_name, preferred_name, email)").in("project_id", projectIds),
+    supabase.from("project_publicity_submissions").select("id, project_id, person_id, credited_name, bio, headshot_url, status, playbill_sync_status, playbill_sync_error, bio_required, people(full_name, preferred_name, email)").in("project_id", projectIds),
     supabase.from("project_roles").select("id, project_id, name, playbill_sync_status, sync_notes, budget_access_expected").in("project_id", projectIds),
     supabase.from("role_assignments").select("id, project_id, person_id, status, is_guest_artist, playbill_sync_status, guest_artist_sync_status, sync_notes, google_group_sync_status, google_group_sync_error, google_automation_skipped, welcome_email_status, welcome_email_error, people(full_name, preferred_name, email, is_siena_employee), project_roles(name, role_group, budget_access_expected)").in("project_id", projectIds).not("status", "in", "(declined,withdrawn)"),
     supabase.from("project_role_group_google_settings").select("project_id, role_group, active_google_group_email, google_group_sync_enabled, welcome_email_enabled, welcome_email_template_id").in("project_id", projectIds),
@@ -64,6 +64,7 @@ export async function loadOperationsDashboard(projects: OperationsProject[], now
     const person = joined<PersonJoin>(row.people);
     const name = String(row.credited_name || personName(person));
     publicityPersonKeys.add(`${projectId}:${row.person_id}`);
+    if (row.bio_required === false) continue;
     const settings = settingsByProject.get(projectId);
     const bioDue = settings?.bio_due_on ? `${settings.bio_due_on}T23:59:59` : null;
     const headshotDue = settings?.headshot_due_on ? `${settings.headshot_due_on}T23:59:59` : null;
@@ -105,6 +106,7 @@ export async function loadOperationsDashboard(projects: OperationsProject[], now
     const roleName = role?.name || "assigned role";
     const playbillStatus = String(row.playbill_sync_status);
     if (playbillStatus === "failed" || (playbillLinkedProjects.has(projectId) && playbillStatus === "pending")) add({ id: `playbill-assignment-${row.id}`, projectId, category: "playbill", kind: "attention", severity: playbillStatus === "failed" ? "urgent" : "warning", title: `${name}: Playbill assignment sync ${playbillStatus.replace(/_/g, " ")}`, detail: String(row.sync_notes || roleName), href: `/projects/${projectId}/integrations`, dueAt: null });
+    if (row.is_guest_artist && ["not_ready", "failed"].includes(String(row.guest_artist_sync_status))) add({ id: `budget-guest-artist-${row.id}`, projectId, category: "budget", kind: "attention", severity: row.guest_artist_sync_status === "failed" ? "urgent" : "warning", title: `${name} needs a Theatre Budget guest-artist record`, detail: row.guest_artist_sync_status === "failed" ? String(row.sync_notes || "The Theatre Budget link failed.") : "Link an existing Theatre Budget payee profile or create one from this assignment, then complete the contract in Theatre Budget.", href: `/projects/${projectId}/roles#assignment-${row.id}`, dueAt: null });
     if (needsTheatreBudgetAccessDecision({ requiresBudgetAccess: Boolean(role?.budget_access_expected), hasAccessDecision: assignmentsWithBudgetAccessDecision.has(String(row.id)) })) add({ id: `budget-${row.id}`, projectId, category: "budget", kind: "attention", severity: "warning", title: `${name} needs a Theatre Budget access decision`, detail: `${roleName} · choose department budgets or mark access not required`, href: `/projects/${projectId}/roles#assignment-${row.id}`, dueAt: null });
     if (row.google_automation_skipped) continue;
     const groupSettings = googleSettings.get(`${projectId}:${role?.role_group ?? ""}`);
