@@ -20,7 +20,7 @@ export const dynamic = "force-dynamic";
 type Assignment = {
   id: string;
   person_id: string;
-  people: { full_name: string; first_name: string; last_name: string; email: string; auth_user_id: string | null; publicity_profile_version: number } | null;
+  people: { full_name: string; first_name: string; last_name: string; preferred_name: string; email: string; auth_user_id: string | null; publicity_profile_version: number } | null;
   project_roles: { name: string; role_group: string } | null;
 };
 
@@ -66,7 +66,7 @@ export default async function ProjectPublicityPage({ params, searchParams }: { p
   const supabase = await createSupabaseServerClient();
   const [{ data: project }, { data: assignments }, { data: submissions }, { data: playbillLink }, { data: settings }] = await Promise.all([
     supabase.from("projects").select("id, title").eq("id", projectId).maybeSingle(),
-    supabase.from("role_assignments").select("id, person_id, status, people(full_name, first_name, last_name, email, auth_user_id, publicity_profile_version), project_roles(name, role_group)").eq("project_id", projectId).not("status", "in", "(declined,withdrawn)").order("created_at"),
+    supabase.from("role_assignments").select("id, person_id, status, people(full_name, first_name, last_name, preferred_name, email, auth_user_id, publicity_profile_version), project_roles(name, role_group)").eq("project_id", projectId).not("status", "in", "(declined,withdrawn)").order("created_at"),
     supabase.from("project_publicity_submissions").select("id, person_id, credited_name, bio, headshot_url, source_profile_version, status, person_approved_at, editorial_approved_at, playbill_sync_status, playbill_sync_error, playbill_synced_at, playbill_submission_status, playbill_locked_at, last_reminder_sent_at, reminder_count, bio_required").eq("project_id", projectId),
     supabase.from("external_links").select("id").eq("local_entity_type", "project").eq("local_entity_id", projectId).eq("external_app", "playbill").eq("external_table", "shows").maybeSingle(),
     supabase.from("project_publicity_settings").select("bio_due_on, headshot_due_on, reminders_enabled, reminder_automation_enabled, reminder_cadence_days, reminder_due_soon_days, reminder_send_last_day, last_automatic_reminder_run_at, bio_character_limit").eq("project_id", projectId).maybeSingle()

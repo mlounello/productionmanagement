@@ -265,7 +265,7 @@ async function syncAssignmentToPlaybillWithClient(
   const personInput = {
     programId: String(show.program_id),
     fullName: firstAndLastName(person),
-    firstName: String(person.first_name ?? ""),
+    firstName: String(person.preferred_name || person.first_name || "").trim(),
     lastName: String(person.last_name ?? ""),
     preferredName: String(person.preferred_name ?? ""),
     pronouns: String(person.pronouns ?? ""),

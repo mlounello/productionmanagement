@@ -55,7 +55,7 @@ export async function completeAcceptedOnboarding(requestId:string){
   if(req.status!=="accepted")throw new Error("Only an accepted agreement can start onboarding.");
   const activation=await admin.from("role_assignments").update({status:"accepted",confirmation_status:"accepted",onboarding_status:"onboarding",onboarding_checklist:{agreement_confirmed:true,google_group_checked:false,welcome_sent:false,publicity_prepared:false}}).eq("id",req.role_assignment_id);
   if(activation.error)throw new Error(activation.error.message);
-  const {data:person}=await admin.from("people").select("full_name,first_name,last_name,publicity_bio,publicity_headshot_url,publicity_profile_version").eq("id",req.person_id).maybeSingle();
+  const {data:person}=await admin.from("people").select("full_name,first_name,last_name,preferred_name,publicity_bio,publicity_headshot_url,publicity_profile_version").eq("id",req.person_id).maybeSingle();
   const credited=firstAndLastName(person??{});
   const pub=await admin.from("project_publicity_submissions").upsert({project_id:req.project_id,person_id:req.person_id,credited_name:credited,bio:person?.publicity_bio??"",headshot_url:person?.publicity_headshot_url??"",source_profile_version:Number(person?.publicity_profile_version??1),status:"draft",playbill_sync_status:"not_ready"},{onConflict:"project_id,person_id",ignoreDuplicates:true});
   const warnings:string[]=[]; if(pub.error)warnings.push(pub.error.message);
