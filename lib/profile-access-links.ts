@@ -5,6 +5,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { activeEmailTemplate } from "@/lib/email-template-catalog";
 import { formatPublicityReminderEmail } from "@/lib/publicity-reminder-email";
 import { publicityOutstandingItems } from "@/lib/publicity-reminder-policy";
+import { fetchPlaybillShowById } from "@/lib/playbill";
 
 const LINK_LIFETIME_DAYS = 7;
 const DEFAULT_SUBJECT = "Your secure Siena Theatre production profile link";
@@ -101,22 +102,29 @@ export async function sendPublicityReminder(
   options: { mode?: "manual" | "automatic" | "approval_request"; idempotencyKey?: string } = {}
 ) {
   const admin = createSupabaseAdminClient();
-  const [{ data: person }, { data: project }, { data: submission }, { data: settings }] = await Promise.all([
-    admin.from("people").select("id, full_name, preferred_name, email").eq("id", personId).maybeSingle(),
+  const [{ data: person }, { data: project }, { data: submission }, { data: settings }, { data: playbillLink }] = await Promise.all([
+    admin.from("people").select("id, full_name, preferred_name, email, publicity_bio, publicity_headshot_url").eq("id", personId).maybeSingle(),
     admin.from("projects").select("id, title").eq("id", projectId).maybeSingle(),
     admin.from("project_publicity_submissions").select("id, bio, headshot_url, status, playbill_submission_status, reminder_count, bio_required").eq("project_id", projectId).eq("person_id", personId).maybeSingle(),
-    admin.from("project_publicity_settings").select("bio_due_on, headshot_due_on, reminders_enabled, bio_character_limit").eq("project_id", projectId).maybeSingle()
+    admin.from("project_publicity_settings").select("bio_due_on, headshot_due_on, reminders_enabled, bio_character_limit").eq("project_id", projectId).maybeSingle(),
+    admin.from("external_links").select("external_id").eq("local_entity_type", "project").eq("local_entity_id", projectId).eq("external_app", "playbill").eq("external_schema", "app_playbill").eq("external_table", "shows").maybeSingle()
   ]);
   if (!person || !project || !submission) throw new Error("The publicity reminder record could not be found.");
   if (settings && !settings.reminders_enabled && options.mode !== "approval_request") throw new Error("Publicity reminders are disabled for this project.");
   if (submission.bio_required === false) throw new Error("This person is marked bio not required and cannot receive publicity reminders.");
   if (submission.playbill_submission_status === "locked") throw new Error("This submission is locked in Playbill.");
+  if (playbillLink?.external_id) {
+    const show = await fetchPlaybillShowById(String(playbillLink.external_id));
+    if (show?.is_published || (show?.status && show.status !== "draft")) {
+      throw new Error("Publicity reminders stop after the linked Playbill is published or closed.");
+    }
+  }
   const email = String(person.email ?? "").trim().toLowerCase();
   if (!email) throw new Error("Add an email address before sending this reminder.");
 
   const outstanding = publicityOutstandingItems({
-    bio: String(submission.bio ?? ""),
-    headshotUrl: String(submission.headshot_url ?? ""),
+    bio: String(submission.bio || person.publicity_bio || ""),
+    headshotUrl: String(submission.headshot_url || person.publicity_headshot_url || ""),
     status: String(submission.status ?? "draft"),
     playbillStatus: String(submission.playbill_submission_status ?? "pending"),
     bioRequired: submission.bio_required !== false,

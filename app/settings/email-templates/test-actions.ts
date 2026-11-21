@@ -68,7 +68,7 @@ export async function sendEmailTemplateTestAction(formData: FormData) {
     agreement_type: "cast",
     attendance_policy: "Attendance policy: Three unexcused absences may result in removal from the production. Each unexcused late arrival counts as one unexcused absence.",
     verification_code: "123456",
-    outstanding_items: "show-specific bio, headshot, your approval",
+    outstanding_items: "show-specific bio, headshot, approve your show bio",
     bio_due_date: date(publicity?.bio_due_on),
     headshot_due_date: date(publicity?.headshot_due_on),
     recognition_title: "Sample Recognition",
@@ -83,7 +83,7 @@ export async function sendEmailTemplateTestAction(formData: FormData) {
   const content = tags.includes("role_group_welcome")
     ? formatRoleGroupWelcomeEmail({ bodyHtml: rendered, templateSource, projectTitle, roleGroup: parsed.data.roleGroup || "production_team", profileAccessUrl: variables.profile_access_url })
     : tags.includes("publicity_reminder")
-      ? formatPublicityReminderEmail({ bodyHtml: rendered, templateSource, projectTitle, profileAccessUrl: variables.profile_access_url, outstandingItems: ["show-specific bio", "headshot", "your approval"] })
+      ? formatPublicityReminderEmail({ bodyHtml: rendered, templateSource, projectTitle, profileAccessUrl: variables.profile_access_url, outstandingItems: ["show-specific bio", "headshot", "approve your show bio"] })
       : rendered;
   const banner = `<div style="padding:12px;background:#fff3cd;border:1px solid #e6cc75;font-family:Arial,Helvetica,sans-serif"><strong>Template preview only.</strong> Sent only to ${parsed.data.testEmail}. Profile and acceptance links are safe substitutes and no workflow status was changed.</div>`;
 

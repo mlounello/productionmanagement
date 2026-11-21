@@ -24,6 +24,17 @@ function styleBodyMarkup(bodyHtml: string) {
   return styled;
 }
 
+function removeCompletedDueDateLines(bodyHtml: string, outstandingItems: string[]) {
+  let filtered = bodyHtml;
+  if (!outstandingItems.includes("show-specific bio")) {
+    filtered = filtered.replace(/<li\b[^>]*>\s*Bio due:[\s\S]*?<\/li>/gi, "");
+  }
+  if (!outstandingItems.includes("headshot")) {
+    filtered = filtered.replace(/<li\b[^>]*>\s*Headshot due:[\s\S]*?<\/li>/gi, "");
+  }
+  return filtered.replace(/<ul\b[^>]*>\s*<\/ul>/gi, "");
+}
+
 function workflowBlock(url: string, outstandingItems: string[]) {
   const safeUrl = escapeHtml(url);
   const needed = outstandingItems.map((item) => `<li style="margin:0 0 7px">${escapeHtml(item)}</li>`).join("");
@@ -43,7 +54,7 @@ export function formatPublicityReminderEmail(input: PublicityReminderEmailInput)
   const bodyWithoutTemplateButton = input.templateSource.includes("{{profile_access_url}}")
     ? input.bodyHtml.replace(new RegExp(`<p\\b[^>]*>\\s*<a\\b[^>]*href=["']${escapedProfileUrl}["'][^>]*>[\\s\\S]*?<\\/a>\\s*<\\/p>`, "i"), "")
     : input.bodyHtml;
-  const styledBody = styleBodyMarkup(bodyWithoutTemplateButton);
+  const styledBody = styleBodyMarkup(removeCompletedDueDateLines(bodyWithoutTemplateButton, input.outstandingItems));
   const safeProject = escapeHtml(input.projectTitle);
   return `<div data-pm-email-brand="siena" style="margin:0;padding:0;background:#eef3f0">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background:#eef3f0">

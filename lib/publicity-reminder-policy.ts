@@ -1,6 +1,7 @@
 export type PublicityReminderSettings = {
   remindersEnabled: boolean;
   automationEnabled: boolean;
+  playbillClosed: boolean;
   cadenceDays: number;
   sendLastDay: boolean;
   bioDueOn: string | null;
@@ -24,6 +25,7 @@ export type PublicityReminderDecision = {
     | "automation_disabled"
     | "reminders_disabled"
     | "not_required"
+    | "playbill_closed"
     | "locked"
     | "complete"
     | "sent_recently";
@@ -42,7 +44,7 @@ export function publicityOutstandingItems(submission: PublicityReminderSubmissio
   return [
     !submission.bio.trim() ? "show-specific bio" : null,
     !submission.headshotUrl.trim() ? "headshot" : null,
-    !["person_approved", "approved"].includes(submission.status) ? "your approval" : null
+    !["person_approved", "approved"].includes(submission.status) ? "approve your show bio" : null
   ].filter(Boolean) as string[];
 }
 
@@ -51,7 +53,7 @@ export function publicityReminderDueDate(
   outstanding: string[]
 ) {
   const candidates = [
-    outstanding.includes("show-specific bio") || outstanding.includes("your approval") ? settings.bioDueOn : null,
+    outstanding.includes("show-specific bio") || outstanding.includes("approve your show bio") ? settings.bioDueOn : null,
     outstanding.includes("headshot") ? settings.headshotDueOn : null
   ].filter(Boolean) as string[];
   return candidates.sort()[0] ?? null;
@@ -67,6 +69,7 @@ export function publicityReminderDecision(
   const base = { outstanding, dueOn, dueDateReminder: false };
   if (!settings.remindersEnabled) return { ...base, eligible: false, reason: "reminders_disabled" };
   if (!settings.automationEnabled) return { ...base, eligible: false, reason: "automation_disabled" };
+  if (settings.playbillClosed) return { ...base, eligible: false, reason: "playbill_closed" };
   if (!submission.bioRequired) return { ...base, eligible: false, reason: "not_required" };
   if (submission.playbillStatus === "locked") return { ...base, eligible: false, reason: "locked" };
   if (!outstanding.length) return { ...base, eligible: false, reason: "complete" };

@@ -6,6 +6,7 @@ import { publicityReminderDecision } from "../lib/publicity-reminder-policy.ts";
 const settings = {
   remindersEnabled: true,
   automationEnabled: true,
+  playbillClosed: false,
   cadenceDays: 7,
   sendLastDay: true,
   bioDueOn: "2026-08-15",
@@ -24,7 +25,7 @@ test("sends an initial reminder for incomplete publicity", () => {
   const decision = publicityReminderDecision(settings, submission, new Date("2026-08-01T13:00:00Z"));
   assert.equal(decision.eligible, true);
   assert.equal(decision.reason, "eligible_cadence");
-  assert.deepEqual(decision.outstanding, ["show-specific bio", "headshot", "your approval"]);
+  assert.deepEqual(decision.outstanding, ["show-specific bio", "headshot", "approve your show bio"]);
   assert.equal(decision.dueOn, "2026-08-15");
 });
 
@@ -72,4 +73,8 @@ test("never reminds complete, locked, or skipped records", () => {
 test("honors both project reminder switches", () => {
   assert.equal(publicityReminderDecision({ ...settings, remindersEnabled: false }, submission).reason, "reminders_disabled");
   assert.equal(publicityReminderDecision({ ...settings, automationEnabled: false }, submission).reason, "automation_disabled");
+});
+
+test("never reminds after the linked Playbill is published or closed", () => {
+  assert.equal(publicityReminderDecision({ ...settings, playbillClosed: true }, submission).reason, "playbill_closed");
 });
