@@ -2,9 +2,9 @@
 
 ## First release: editing and save safety
 
-- Editor identity is independent of question name, internal key, and display order. Text fields retain what staff type; choices and renamed identifiers are normalized only when saving. An explicitly renamed draft key updates references from other questions in that draft. Existing stable keys and stored responses are unaffected by wording edits.
+- Editor identity is independent of question name and display order. New questions get an automatic key; existing keys are shown read-only under Advanced. Editing wording, choices, or packet grouping does not rewrite booking references or stored answers.
 - A single PostgreSQL transaction updates the definition. Unchanged section and question keys retain their row IDs. A stale editor or published form is rejected before any mutation; failed inserts roll back prior steps. Copying an existing version preserves section settings and question rules in one transaction.
-- The unpublished editor still exposes the existing capabilities. “Director packet section” replaces the ambiguous “Export category” label; it describes export grouping, not permissions.
+- “Include in director packet under” offers standard groups, existing custom groups for the project, and an inline “Add a section…” option. A custom group is stored with the question when the draft is saved. Packet grouping does not change permissions.
 - No changes to public applicant routes, slot allocation, export rules, casting and onboarding, or the Theatre Budget and Playbill adapters.
 
 ## Proposed desktop and mobile design
@@ -24,7 +24,7 @@ Sections                 Selected question                 Applicant preview
 
 Mobile: show the outline first; selecting a question opens its full-width editor with a clear **Back to sections** link. Open preview on a separate view, then return to the same selection. Save stays within reach without obscuring keyboard focus or messages. Reorder with explicit buttons; dragging must not be the only option.
 
-The first view prioritizes wording and answer type. Open **Reporting** to choose a director packet section, including a custom section; **Privacy** to review how answers are handled; **Booking rules** only when relevant. Show question labels rather than machine keys in rule pickers. Existing machine keys are visible under Advanced, read-only by default, with validated explicit editing if needed. Keep publishing a separate, deliberate step. The visual approval checkpoint should use a representative audition draft with restricted questions and separate dance and acting calls.
+The first view prioritizes wording and answer type. Open **Reporting** to choose a director packet section, including a custom section; **Privacy** to review how answers are handled; **Booking rules** only when relevant. Show question labels rather than machine keys in rule pickers. Existing machine keys are visible under Advanced and not editable in the builder. Keep publishing a separate, deliberate step. The visual approval checkpoint should use a representative audition draft with restricted questions and separate dance and acting calls.
 
 ## Release gates
 

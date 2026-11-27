@@ -5,9 +5,37 @@ type Field = AuditionFieldInput & { id?: string };
 export type AuditionEditorField = Field & {
   editorId: string;
   choicesText: string;
-  fieldKeyText: string;
-  packetSectionText: string;
 };
+
+const packetSectionLabels: Record<string, string> = {
+  access: "Accessibility", booking: "Audition booking", callbacks: "Callbacks",
+  comments: "Comments", conflicts: "Conflicts", contact: "Contact", custom: "General questions",
+  experience: "Experience", headshot: "Headshot", identity: "Personal details",
+  intimacy: "Intimacy and consent", movement: "Dance and movement", music: "Music",
+  production_interests: "Production interests", resume: "Résumé", roles: "Role interests",
+  schedule: "Schedule", skills: "Skills", source: "How applicants heard about us", standard: "Standard questions"
+};
+
+export function directorPacketSectionLabel(value: string) {
+  return Object.hasOwn(packetSectionLabels, value)
+    ? packetSectionLabels[value]
+    : value.replace(/[_-]+/g, " ").replace(/^./, (letter) => letter.toUpperCase());
+}
+
+export function directorPacketSections(existingGroups: string[]) {
+  return [...new Set([...Object.keys(packetSectionLabels), ...existingGroups.filter(Boolean)])]
+    .map((value) => ({
+      value,
+      label: directorPacketSectionLabel(value)
+    }))
+    .sort((a, b) => a.label.localeCompare(b.label) || a.value.localeCompare(b.value));
+}
+
+export function customDirectorPacketSection(name: string) {
+  const value = normalizeAuditionEditorKey(name.normalize("NFKD").replace(/\p{M}/gu, ""));
+  // This is a separate export control, not a question category.
+  return value === "reviewer_notes" ? "" : value;
+}
 
 export function normalizeAuditionEditorKey(label: string) {
   return label.toLowerCase().replace(/[^a-z0-9]+/g, "_").slice(0, 80).replace(/^_|_$/g, "");
@@ -17,23 +45,13 @@ export function auditionEditorField(field: Field, editorId: string): AuditionEdi
   return {
     ...field,
     editorId,
-    choicesText: field.options.join("\n"),
-    fieldKeyText: field.field_key,
-    packetSectionText: field.export_group
+    choicesText: field.options.join("\n")
   };
 }
 
 export function serializeAuditionEditorFields(fields: AuditionEditorField[]): Field[] {
-  const savedKeys = new Map(fields.map((field) => [
-    field.field_key, field.fieldKeyText === field.field_key ? field.field_key : normalizeAuditionEditorKey(field.fieldKeyText)
-  ]));
-  const savedReference = (key: string | undefined) => key === undefined ? undefined : savedKeys.get(key) ?? key;
-  return fields.map(({ editorId: _editorId, choicesText, fieldKeyText: _fieldKeyText, packetSectionText, ...field }, index) => ({
+  return fields.map(({ editorId: _editorId, choicesText, ...field }, index) => ({
     ...field,
-    field_key: savedKeys.get(field.field_key) ?? field.field_key,
-    export_group: packetSectionText === field.export_group ? field.export_group : normalizeAuditionEditorKey(packetSectionText),
-    conditional_logic: { ...field.conditional_logic, field_key: savedReference(field.conditional_logic?.field_key) },
-    settings: { ...field.settings, same_day_as: savedReference(field.settings?.same_day_as) },
     options: choicesText === field.options.join("\n") ? field.options : choicesText.split("\n").map((choice) => choice.trim()).filter(Boolean),
     sort_order: (index + 1) * 10
   }));

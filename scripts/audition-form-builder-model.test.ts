@@ -1,32 +1,42 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node's built-in TypeScript loader requires the extension.
-import { auditionEditorField, serializeAuditionEditorFields } from "../lib/audition-form-builder-model.ts";
+import { auditionEditorField, customDirectorPacketSection, directorPacketSections, serializeAuditionEditorFields } from "../lib/audition-form-builder-model.ts";
 // @ts-expect-error Node's built-in TypeScript loader requires the extension.
 import { standardAuditionFields } from "../lib/auditions.ts";
 
-test("question text, packet labels and choice lines can be edited before serialization", () => {
+test("edits and packet section changes keep the saved question key", () => {
   const row = auditionEditorField(standardAuditionFields[0], "stable-editor-id");
-  const edited = { ...row, fieldKeyText: "Contact Email", packetSectionText: "Contact Details", choicesText: "First choice\n\nSecond choice  " };
+  const edited = { ...row, label: "Contact email", export_group: "contact_details", choicesText: "First choice\n\nSecond choice  " };
   assert.equal(edited.editorId, "stable-editor-id");
   assert.equal(edited.choicesText, "First choice\n\nSecond choice  ");
   const [saved] = serializeAuditionEditorFields([edited]);
-  assert.equal(saved.field_key, "contact_email");
+  assert.equal(saved.field_key, row.field_key);
   assert.equal(saved.export_group, "contact_details");
   assert.deepEqual(saved.options, ["First choice", "Second choice"]);
   assert.equal("editorId" in saved, false);
 });
 
-test("explicit key rename retains same-day and conditional references", () => {
+test("wording edits and reordering retain same-day and conditional references", () => {
   const booking = standardAuditionFields.find((field) => field.field_type === "slot_selector")!;
-  const prerequisite = { ...auditionEditorField(booking, "primary"), fieldKeyText: "Dance Call" };
+  const prerequisite = { ...auditionEditorField(booking, "primary"), label: "Dance Call" };
   const dependent = auditionEditorField({
     ...booking, field_key: "acting_slot", settings: { ...booking.settings, same_day_as: booking.field_key },
     conditional_logic: { field_key: booking.field_key, value: "example" }
   }, "dependent");
-  const [first, second] = serializeAuditionEditorFields([prerequisite, dependent]);
-  assert.equal(first.field_key, "dance_call");
-  assert.equal(second.settings?.same_day_as, "dance_call");
-  assert.equal(second.conditional_logic?.field_key, "dance_call");
-  assert.equal(second.settings?.booking_category, booking.settings?.booking_category);
+  const [savedDependent, savedPrerequisite] = serializeAuditionEditorFields([dependent, prerequisite]);
+  assert.equal(savedPrerequisite.field_key, booking.field_key);
+  assert.equal(savedDependent.settings?.same_day_as, booking.field_key);
+  assert.equal(savedDependent.conditional_logic?.field_key, booking.field_key);
+  assert.equal(savedDependent.settings?.booking_category, booking.settings?.booking_category);
+});
+
+test("packet picker deduplicates defaults and preserves exact legacy category values", () => {
+  const options = directorPacketSections(["contact", "music_notes", "music_notes", "Local-Group"]);
+  assert.equal(options.filter((option) => option.value === "contact").length, 1);
+  assert.deepEqual(options.find((option) => option.value === "music_notes"), { value: "music_notes", label: "Music notes" });
+  assert.equal(options.filter((option) => option.value === "Local-Group").length, 1);
+  assert.equal(customDirectorPacketSection(" Résumé Materials "), "resume_materials");
+  assert.equal(customDirectorPacketSection("Reviewer notes"), "");
+  assert.equal(customDirectorPacketSection("..."), "");
 });
