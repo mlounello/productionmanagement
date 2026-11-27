@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { addPersonNoteAction } from "@/app/projects/[projectId]/actions";
 import { updatePersonDirectoryAction } from "@/app/people/actions";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -36,30 +36,43 @@ export function PeopleDirectory({ people, returnTo, projectId, canDeletePeople =
     const haystack = [person.fullName, person.preferredName, person.pronouns, person.email, person.vendorNumber, person.phone, person.affiliation, person.vocalRange, person.instruments, person.specialSkills, person.performanceExperience, person.technicalExperience, person.certificationsTraining, person.danceExperience, ...person.performanceInterests, ...person.technicalInterests, ...person.danceStyles, ...person.roles.flatMap((role) => [role.name, role.group, role.projectTitle ?? ""])].join(" ").toLowerCase();
     return (!search || haystack.includes(search.toLowerCase())) && (!group || person.roles.some((role) => role.group === group)) && (!type || person.personType === type) && (!status || person.status === status);
   }), [people, search, group, type, status]);
-  useEffect(() => {
-    function close(event: KeyboardEvent) { if (event.key === "Escape") setSelectedId(null); }
-    window.addEventListener("keydown", close); return () => window.removeEventListener("keydown", close);
-  }, []);
+  const drawerId = useId();
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef<HTMLButtonElement | null>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (selectedId) closeButton.current?.focus(); }, [selectedId]);
+  const close = () => {
+    setSelectedId(null);
+    (returnFocus.current?.isConnected ? returnFocus.current : searchInput.current)?.focus();
+  };
 
   return <div className={`people-directory${selected ? " drawer-open" : ""}`}>
     <div className="people-directory-tools">
-      <label className="field"><span>Search</span><input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, email, role, 90#…" /></label>
+      <label className="field"><span>Search</span><input ref={searchInput} type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name, email, role, 90#…" /></label>
       <label className="field"><span>Role group</span><select value={group} onChange={(event) => setGroup(event.target.value)}><option value="">All groups</option>{groups.map((item)=><option value={item} key={item}>{label(item)}</option>)}</select></label>
       <label className="field"><span>Person type</span><select value={type} onChange={(event) => setType(event.target.value)}><option value="">All types</option>{types.map((item)=><option value={item} key={item}>{label(item)}</option>)}</select></label>
       <label className="field"><span>Status</span><select value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="archived">Archived</option></select></label>
       <button className="button secondary" type="button" onClick={() => { setSearch(""); setGroup(""); setType(""); setStatus("active"); }}>Reset</button>
     </div>
-    <p className="muted people-directory-count">{visible.length} of {people.length} people · Select a row to view or edit</p>
+    <p className="muted people-directory-count" role="status">{visible.length} of {people.length} people · Select a name to view or edit</p>
     <div className="people-directory-table" role="table" aria-label={projectId ? "Project team" : "People database"}>
-      <div className="people-directory-header" role="row"><span>Name</span><span>Affiliation</span><span>Roles</span><span>Groups</span><span>Email</span><span>Status</span></div>
-      {visible.length ? visible.map((person) => <button type="button" className={`people-directory-row${selectedId === person.id ? " selected" : ""}`} onClick={() => setSelectedId(person.id)} role="row" key={person.id}>
-        <span className="directory-name"><PersonAvatar person={person}/><strong>{person.fullName}{person.pronouns ? ` (${person.pronouns})` : ""}</strong></span>
-        <span>{person.affiliation || "—"}</span><span>{person.roles.map((role) => role.name).join(", ") || "—"}</span><span>{[...new Set(person.roles.map((role) => label(role.group)))].join(", ") || "—"}</span><span>{person.email || "—"}</span><span><StatusBadge status={person.status}/></span>
-      </button>) : <div className="empty-state">No people match these filters.</div>}
+      <div className="people-directory-header" role="row">{["Name", "Affiliation", "Roles", "Groups", "Email", "Status"].map((heading) => <span key={heading} role="columnheader">{heading}</span>)}</div>
+      {visible.map((person) => <div className={`people-directory-row${selectedId === person.id ? " selected" : ""}`} role="row" key={person.id}>
+        <div role="cell"><button type="button" className="directory-name directory-open-person" aria-haspopup="dialog"
+          aria-expanded={selectedId === person.id} aria-controls={selectedId === person.id ? drawerId : undefined}
+          onClick={(event) => {
+            returnFocus.current = event.currentTarget;
+            if (selectedId === person.id) closeButton.current?.focus();
+            else setSelectedId(person.id);
+          }}><PersonAvatar person={person}/><strong>{person.fullName}{person.pronouns ? ` (${person.pronouns})` : ""}</strong></button></div>
+        <span role="cell">{person.affiliation || "—"}</span><span role="cell">{person.roles.map((role) => role.name).join(", ") || "—"}</span><span role="cell">{[...new Set(person.roles.map((role) => label(role.group)))].join(", ") || "—"}</span><span role="cell">{person.email || "—"}</span><span role="cell"><StatusBadge status={person.status}/></span>
+      </div>)}
     </div>
+    {!visible.length ? <p className="empty-state">No people match these filters.</p> : null}
 
-    {selected ? <aside className="people-drawer" role="dialog" aria-label={`${selected.fullName} details`} aria-modal="false">
-      <header className="people-drawer-header"><div className="directory-name"><PersonAvatar person={selected} large/><div><strong>{selected.fullName}</strong><span>{selected.roles.map((role)=>role.name).join(", ") || label(selected.personType)}</span></div></div><button className="drawer-close" type="button" onClick={() => setSelectedId(null)} aria-label="Close person details">×</button></header>
+    {selected ? <aside id={drawerId} className="people-drawer" role="dialog" aria-label={`${selected.fullName} details`} aria-modal="false"
+      onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); close(); } }}>
+      <header className="people-drawer-header"><div className="directory-name"><PersonAvatar person={selected} large/><div><strong>{selected.fullName}</strong><span>{selected.roles.map((role)=>role.name).join(", ") || label(selected.personType)}</span></div></div><button className="drawer-close" type="button" ref={closeButton} onClick={close} aria-label="Close person details">×</button></header>
       <div className="people-drawer-body">
         <form action={updatePersonDirectoryAction} className="stacked-form" key={selected.id}><input type="hidden" name="id" value={selected.id}/><input type="hidden" name="returnTo" value={returnTo}/>
           <details className="drawer-section" open><summary>Identity</summary><label className="field"><span>Full name</span><input name="fullName" defaultValue={selected.fullName} required/></label><div className="form-row"><label className="field"><span>First name</span><input name="firstName" defaultValue={selected.firstName}/></label><label className="field"><span>Middle name</span><input name="middleName" defaultValue={selected.middleName}/></label></div><div className="form-row"><label className="field"><span>Last name</span><input name="lastName" defaultValue={selected.lastName}/></label><label className="field"><span>Preferred name</span><input name="preferredName" defaultValue={selected.preferredName}/></label></div><label className="field"><span>Pronouns</span><input name="pronouns" defaultValue={selected.pronouns}/></label></details>

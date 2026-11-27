@@ -2,6 +2,17 @@ import type { AuditionFieldInput } from "./auditions";
 
 type Field = AuditionFieldInput & { id?: string };
 
+export function moveAuditionBuilderItem<T>(items: T[], index: number, direction: -1 | 1, matches: (item: T) => boolean = () => true): T[] {
+  if (index < 0 || index >= items.length) return items;
+  for (let target = index + direction; target >= 0 && target < items.length; target += direction) {
+    if (!matches(items[target])) continue;
+    const next = [...items];
+    [next[index], next[target]] = [next[target], next[index]];
+    return next;
+  }
+  return items;
+}
+
 export type AuditionEditorField = Field & {
   editorId: string;
   choicesText: string;

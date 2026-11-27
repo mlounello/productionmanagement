@@ -1,8 +1,10 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
+import { AuditionDraftPreview } from "@/components/audition-draft-preview";
+import { WorkspaceHeading } from "@/components/ui/workspace-heading";
 import type { AuditionFieldInput, AuditionFieldType, AuditionSectionInput } from "@/lib/auditions";
-import { auditionEditorField, customDirectorPacketSection, directorPacketSections, normalizeAuditionEditorKey, serializeAuditionEditorFields, type AuditionEditorField } from "@/lib/audition-form-builder-model";
+import { auditionEditorField, customDirectorPacketSection, directorPacketSections, moveAuditionBuilderItem, serializeAuditionEditorFields, type AuditionEditorField } from "@/lib/audition-form-builder-model";
 
 type Section = AuditionSectionInput & { id?: string };
 type Field = AuditionFieldInput & { id?: string };
@@ -102,80 +104,176 @@ export function AuditionFormBuilder({ projectId, formId, revision, initialSectio
   const [customPacketSections, setCustomPacketSections] = useState<string[]>([]);
   const packetSections = directorPacketSections([...existingPacketSections, ...initialFields.map((field) => field.export_group), ...customPacketSections]);
   const [saveResult, submit, saving] = useActionState(action, null);
+  const [selectedSection, setSelectedSection] = useState(initialSections[0]?.section_key ?? "");
+  const [selectedField, setSelectedField] = useState("");
+  const [showPreview, setShowPreview] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const editorHeading = useRef<HTMLHeadingElement>(null);
+  const outlineHeading = useRef<HTMLHeadingElement>(null);
+  const previewHeading = useRef<HTMLHeadingElement>(null);
+  const saveError = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (showPreview) previewHeading.current?.focus(); }, [showPreview]);
+  useEffect(() => { if (saveResult?.error) saveError.current?.focus(); }, [saveResult]);
+  const focusEditor = useRef(false);
+  useEffect(() => {
+    if (!focusEditor.current) return;
+    focusEditor.current = false;
+    editorHeading.current?.focus();
+  }, [selectedSection, selectedField]);
+
+  const select = (sectionKey: string, fieldId = "") => {
+    if (selectedSection === sectionKey && selectedField === fieldId) {
+      editorHeading.current?.focus();
+      return;
+    }
+    focusEditor.current = true;
+    setSelectedSection(sectionKey);
+    setSelectedField(fieldId);
+  };
   const addSection = () => {
-    const title = "New Section";
-    setSections((items) => [...items, { section_key: `${normalizeAuditionEditorKey(title)}_${Date.now()}`, title, description: "", section_type: "custom", sort_order: items.length * 10 + 10 }]);
+    const sectionKey = `section_${crypto.randomUUID().replaceAll("-", "")}`;
+    setSections((items) => [...items, { section_key: sectionKey, title: "New Section", description: "", section_type: "custom", sort_order: items.length * 10 + 10 }]);
+    select(sectionKey);
+    setAnnouncement("Section added. Save the draft to keep it.");
   };
   const addField = (sectionKey: string) => {
     const editorId = crypto.randomUUID();
     const fieldKey = `question_${editorId.replaceAll("-", "")}`;
-    setFields((items) => [...items, {
-      ...auditionEditorField({
+    setFields((items) => [...items, auditionEditorField({
       section_key: sectionKey, field_key: fieldKey, label: "New Question", field_type: "short_text",
-      required: false, options: [], help_text: "", placeholder: "", sensitivity: "standard", profile_field: "", export_group: "custom", sort_order: items.length * 10 + 10, conditional_logic: {}, settings: {}
-      }, editorId)
-    }]);
+      required: false, options: [], help_text: "", placeholder: "", sensitivity: "standard",
+      profile_field: "", export_group: "custom", sort_order: items.length * 10 + 10, conditional_logic: {}, settings: {}
+    }, editorId)]);
+    select(sectionKey, editorId);
+    setAnnouncement("Question added. Save the draft to keep it.");
   };
-  const normalizedSections = sections.map((section, index) => ({ ...section, sort_order: (index + 1) * 10 }));
+  const sectionIndex = sections.findIndex((item) => item.section_key === selectedSection);
+  const section = sections[sectionIndex];
+  const sectionFields = fields.filter((item) => item.section_key === selectedSection);
+  const field = sectionFields.find((item) => item.editorId === selectedField);
+  const questionIndex = sectionFields.findIndex((item) => item.editorId === selectedField);
+  const updateField = (changes: Partial<AuditionEditorField>) => {
+    setFields((items) => items.map((item) => item.editorId === selectedField ? { ...item, ...changes } : item));
+  };
+  const normalizedSections = sections.map((item, index) => ({ ...item, sort_order: (index + 1) * 10 }));
   const normalizedFields = serializeAuditionEditorFields(fields);
+  const orderedEditorFields = fields.map((item, index) => ({ ...item, sort_order: normalizedFields[index].sort_order }));
+  const orderedField = orderedEditorFields.find((item) => item.editorId === selectedField);
+  const draftChanged = JSON.stringify(normalizedSections) !== JSON.stringify(initialSections.map((item, index) => ({ ...item, sort_order: (index + 1) * 10 }))) ||
+    JSON.stringify(normalizedFields) !== JSON.stringify(serializeAuditionEditorFields(initialFields.map((item, index) => auditionEditorField(item, String(index)))));
 
   return (
-    <form action={submit} className="stacked-form audition-builder">
+    <form action={submit} className="stacked-form audition-builder" aria-busy={saving}>
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="formId" value={formId} />
       <input type="hidden" name="revision" value={revision} />
       <input type="hidden" name="sectionsJson" value={JSON.stringify(normalizedSections)} />
       <input type="hidden" name="fieldsJson" value={JSON.stringify(normalizedFields)} />
-      {sections.map((section, sectionIndex) => (
-        <section className="audition-builder-section" key={section.section_key}>
-          <div className="audition-builder-heading">
-            <div className="form-grid">
-              <input aria-label="Section title" value={section.title} onChange={(event) => setSections((items) => items.map((item) => item.section_key === section.section_key ? { ...item, title: event.target.value } : item))} />
-              <textarea aria-label="Section description" rows={2} value={section.description} onChange={(event) => setSections((items) => items.map((item) => item.section_key === section.section_key ? { ...item, description: event.target.value } : item))} />
-            </div>
-            <div className="button-stack">
-              <button className="button secondary" type="button" disabled={sectionIndex === 0} onClick={() => setSections((items) => { const next = [...items]; [next[sectionIndex - 1], next[sectionIndex]] = [next[sectionIndex], next[sectionIndex - 1]]; return next; })}>Up</button>
-              <button className="button secondary" type="button" disabled={sectionIndex === sections.length - 1} onClick={() => setSections((items) => { const next = [...items]; [next[sectionIndex + 1], next[sectionIndex]] = [next[sectionIndex], next[sectionIndex + 1]]; return next; })}>Down</button>
-              <button className="button danger" type="button" onClick={() => { setSections((items) => items.filter((item) => item.section_key !== section.section_key)); setFields((items) => items.filter((item) => item.section_key !== section.section_key)); }}>Remove</button>
-            </div>
+      <WorkspaceHeading title="Form builder" context="Editable draft" description="Choose a section or question from the outline. Saving does not publish the form."
+        actions={<>
+          <button className="button secondary" type="button" aria-expanded={showPreview} onClick={() => setShowPreview((open) => !open)}>
+            {showPreview ? "Hide draft preview" : "Show draft preview"}
+          </button>
+          <button type="submit" disabled={saving}>{saving ? "Saving…" : "Save draft"}</button>
+        </>} />
+      <p className="muted" role="status">{saving ? "Saving draft…" : draftChanged ? "Unsaved edits" : "No unsaved edits"}{announcement ? ` · ${announcement}` : ""}</p>
+      {saveResult?.error ? <p className="setup-warning" role="alert" ref={saveError} tabIndex={-1}>{saveResult.error}</p> : null}
+      <fieldset className="audition-builder-panes" disabled={saving}>
+        <div className={`audition-builder-layout${showPreview ? " with-preview" : ""}`}>
+        <nav className="audition-builder-outline" aria-label="Form outline">
+          <h3 ref={outlineHeading} tabIndex={-1}>Sections and questions</h3>
+          <ol className="audition-outline-list">
+            {sections.map((item) => <li key={item.section_key}>
+              <button type="button" className="audition-outline-item" aria-current={item.section_key === selectedSection && !field ? "true" : undefined}
+                onClick={() => select(item.section_key)}><strong>{item.title || "Untitled section"}</strong></button>
+              {item.section_key === selectedSection ? <ol className="audition-outline-list audition-outline-questions">
+                {sectionFields.map((question) => <li key={question.editorId}><button type="button" className="audition-outline-item"
+                  aria-current={question.editorId === selectedField ? "true" : undefined} onClick={() => select(item.section_key, question.editorId)}>
+                  {question.label || "Untitled question"}
+                </button></li>)}
+              </ol> : null}
+            </li>)}
+          </ol>
+          <button className="button secondary" type="button" onClick={addSection}>Add section</button>
+        </nav>
+
+        <section className="audition-question-editor">
+          <h3 ref={editorHeading} tabIndex={-1}>{field ? "Edit question" : section ? "Edit section" : "No section selected"}</h3>
+          <div className="form-actions">
+            <button className="button secondary" type="button" onClick={() => outlineHeading.current?.focus()}>Back to outline</button>
+            {section ? <button className="button secondary" type="button" onClick={() => addField(section.section_key)}>Add question</button> : null}
           </div>
-          <div className="stacked-form">
-            {fields.filter((field) => field.section_key === section.section_key).map((field) => {
-              const globalIndex = fields.findIndex((item) => item === field);
-              return (
-                <article className="audition-question-editor" key={field.editorId}>
-                  <label className="field"><span>Question</span><input value={field.label} onChange={(event) => setFields((items) => items.map((item, index) => index === globalIndex ? { ...item, label: event.target.value } : item))} /></label>
-                  <div className="form-row">
-                    <label className="field"><span>Answer type</span><select value={field.field_type} onChange={(event) => setFields((items) => items.map((item, index) => index === globalIndex ? { ...item, field_type: event.target.value as AuditionFieldType } : item))}>{fieldTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>
-                    <PacketSectionPicker value={field.export_group} options={packetSections}
-                      onSelect={(group) => setFields((items) => items.map((item) => item.editorId === field.editorId ? { ...item, export_group: group } : item))}
-                      onAdd={(group) => {
-                        setCustomPacketSections((items) => items.includes(group) ? items : [...items, group]);
-                        setFields((items) => items.map((item) => item.editorId === field.editorId ? { ...item, export_group: group } : item));
-                      }} />
-                  </div>
-                  <details>
-                    <summary>Advanced</summary>
-                    <p className="muted">Field key: <code>{field.field_key}</code>. This identifier stays the same when you edit or reorder the question.</p>
-                  </details>
-                  <label className="field"><span>Help text</span><textarea rows={2} value={field.help_text} onChange={(event) => setFields((items) => items.map((item, index) => index === globalIndex ? { ...item, help_text: event.target.value } : item))} /></label>
-                  {["single_choice", "multiple_choice", "acknowledgement"].includes(field.field_type) ? <label className="field"><span>Choices (one per line)</span><textarea rows={3} value={field.choicesText} onChange={(event) => setFields((items) => items.map((item, index) => index === globalIndex ? { ...item, choicesText: event.target.value } : item))} />{field.field_type !== "acknowledgement" ? <small>Add a choice named Other to give applicants an optional write-in box.</small> : null}</label> : null}
-                  {field.field_type==="slot_selector"?<BookingRulesEditor field={field} fields={fields} bookingCategories={bookingCategories} bookingSessions={bookingSessions} onChange={(next)=>setFields((items)=>items.map((item,index)=>index===globalIndex?{...item,...next}:item))}/>:null}
-                  <div className="form-actions">
-                    <label className="checkbox-inline"><input type="checkbox" checked={field.required} onChange={(event) => setFields((items) => items.map((item, index) => index === globalIndex ? { ...item, required: event.target.checked } : item))} /><span>Required</span></label>
-                    <label className="checkbox-inline"><input type="checkbox" checked={field.sensitivity === "sensitive"} onChange={(event) => setFields((items) => items.map((item, index) => index === globalIndex ? { ...item, sensitivity: event.target.checked ? "sensitive" : "standard" } : item))} /><span>Restricted/sensitive</span></label>
-                    <button className="button secondary" type="button" disabled={globalIndex === 0} onClick={() => setFields((items) => { const next = [...items]; [next[globalIndex - 1], next[globalIndex]] = [next[globalIndex], next[globalIndex - 1]]; return next; })}>Move up</button>
-                    <button className="button danger" type="button" onClick={() => setFields((items) => items.filter((_, index) => index !== globalIndex))}>Remove question</button>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-          <button className="button secondary" type="button" onClick={() => addField(section.section_key)}>Add question to section</button>
+          {field && section ? <div className="stacked-form" key={field.editorId}>
+            <label className="field"><span>Question</span><input value={field.label} onChange={(event) => updateField({ label: event.target.value })} /></label>
+            <label className="field"><span>Answer type</span><select value={field.field_type} onChange={(event) => updateField({ field_type: event.target.value as AuditionFieldType })}>
+              {fieldTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
+            </select></label>
+            <label className="checkbox-inline"><input type="checkbox" checked={field.required} onChange={(event) => updateField({ required: event.target.checked })} /><span>Required</span></label>
+            <label className="field"><span>Help text</span><textarea rows={2} value={field.help_text} onChange={(event) => updateField({ help_text: event.target.value })} /></label>
+            {["single_choice", "multiple_choice", "acknowledgement"].includes(field.field_type) ? <label className="field">
+              <span>Choices (one per line)</span><textarea rows={3} value={field.choicesText} onChange={(event) => updateField({ choicesText: event.target.value })} />
+              {field.field_type !== "acknowledgement" ? <small>Add a choice named Other to give applicants an optional write-in box.</small> : null}
+            </label> : null}
+            {orderedField?.field_type === "slot_selector" ? <details className="drawer-section"><summary>Booking rules</summary>
+              <BookingRulesEditor field={orderedField} fields={orderedEditorFields} bookingCategories={bookingCategories} bookingSessions={bookingSessions} onChange={updateField} />
+            </details> : null}
+            <details className="drawer-section"><summary>Reporting</summary>
+              <PacketSectionPicker value={field.export_group} options={packetSections}
+                onSelect={(group) => updateField({ export_group: group })}
+                onAdd={(group) => {
+                  setCustomPacketSections((items) => items.includes(group) ? items : [...items, group]);
+                  updateField({ export_group: group });
+                }} />
+            </details>
+            <details className="drawer-section"><summary>Privacy{field.sensitivity === "sensitive" ? " · Restricted" : ""}</summary>
+              <label className="checkbox-inline"><input type="checkbox" checked={field.sensitivity === "sensitive"} onChange={(event) => updateField({ sensitivity: event.target.checked ? "sensitive" : "standard" })} /><span>Restricted/sensitive</span></label>
+            </details>
+            <details className="drawer-section"><summary>Advanced</summary>
+              <p className="muted">Field key: <code>{field.field_key}</code>. This identifier stays the same when you edit or reorder the question.</p>
+            </details>
+            <div className="form-actions">
+              {([-1, 1] as const).map((direction) => <button type="button" className="button secondary" key={direction}
+                disabled={direction === -1 ? questionIndex === 0 : questionIndex === sectionFields.length - 1}
+                onClick={() => {
+                  setFields((items) => moveAuditionBuilderItem(items, items.findIndex((item) => item.editorId === field.editorId), direction, (item) => item.section_key === section.section_key));
+                  setAnnouncement(direction === -1 ? "Question moved up." : "Question moved down.");
+                  editorHeading.current?.focus();
+                }}>{direction === -1 ? "Move question up" : "Move question down"}</button>)}
+              <button className="button danger" type="button" onClick={() => {
+                if (!window.confirm(`Remove “${field.label || "Untitled question"}” from this draft?`)) return;
+                setFields((items) => items.filter((item) => item.editorId !== field.editorId));
+                select(section.section_key);
+                setAnnouncement("Question removed from this draft.");
+              }}>Remove question</button>
+            </div>
+          </div> : section ? <div className="stacked-form">
+            <label className="field"><span>Section title</span><input value={section.title} onChange={(event) => setSections((items) => items.map((item) => item.section_key === section.section_key ? { ...item, title: event.target.value } : item))} /></label>
+            <label className="field"><span>Section description</span><textarea rows={3} value={section.description} onChange={(event) => setSections((items) => items.map((item) => item.section_key === section.section_key ? { ...item, description: event.target.value } : item))} /></label>
+            <div className="form-actions">
+              {([-1, 1] as const).map((direction) => <button type="button" className="button secondary" key={direction}
+                disabled={direction === -1 ? sectionIndex === 0 : sectionIndex === sections.length - 1}
+                onClick={() => {
+                  setSections((items) => moveAuditionBuilderItem(items, items.findIndex((item) => item.section_key === selectedSection), direction));
+                  setAnnouncement(direction === -1 ? "Section moved up." : "Section moved down.");
+                  editorHeading.current?.focus();
+                }}>{direction === -1 ? "Move section up" : "Move section down"}</button>)}
+              <button className="button danger" type="button" onClick={() => {
+                if (!window.confirm(`Remove “${section.title || "Untitled section"}” and its ${sectionFields.length} question(s) from this draft?`)) return;
+                setSections((items) => items.filter((item) => item.section_key !== selectedSection));
+                setFields((items) => items.filter((item) => item.section_key !== selectedSection));
+                select((sections[sectionIndex + 1] ?? sections[sectionIndex - 1])?.section_key ?? "");
+                setAnnouncement("Section removed from this draft.");
+              }}>Remove section</button>
+            </div>
+          </div> : <p className="muted">Add a section to start building the form.</p>}
         </section>
-      ))}
-      {saveResult?.error ? <p className="setup-warning" role="alert">{saveResult.error}</p> : null}
-      <div className="form-actions"><button className="button secondary" type="button" onClick={addSection}>Add section</button><button type="submit" disabled={saving}>{saving ? "Saving…" : "Save form builder"}</button></div>
+        {showPreview ? <aside className="audition-builder-preview">
+          <h3 ref={previewHeading} tabIndex={-1}>Applicant preview</h3>
+          <AuditionDraftPreview section={section} fields={normalizedFields.filter((item) => item.section_key === selectedSection)} />
+        </aside> : null}
+        </div>
+      </fieldset>
+      <div className="form-actions"><button type="submit" disabled={saving}>{saving ? "Saving…" : "Save draft"}</button></div>
     </form>
   );
 }

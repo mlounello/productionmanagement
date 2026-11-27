@@ -10,13 +10,18 @@ export function FeedbackBanner({ error, success, floating = false }: { error?: s
   useEffect(() => {
     if (!message) return;
     setVisible(true);
-    ref.current?.focus({ preventScroll: true });
-    if (!floating) ref.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    if (floating) {
+    if (floating && !error) {
       const timeout = window.setTimeout(() => setVisible(false), 6000);
       return () => window.clearTimeout(timeout);
     }
-  }, [floating, message]);
+  }, [error, floating, message]);
+
+  useEffect(() => {
+    if (!visible || !message || floating) return;
+    if (error) ref.current?.focus({ preventScroll: true });
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    ref.current?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "nearest" });
+  }, [error, floating, message, visible]);
 
   if (!message || !visible) return null;
   const isError = Boolean(error);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 // @ts-expect-error Node's built-in TypeScript loader requires the extension.
-import { auditionEditorField, customDirectorPacketSection, directorPacketSections, serializeAuditionEditorFields } from "../lib/audition-form-builder-model.ts";
+import { auditionEditorField, customDirectorPacketSection, directorPacketSections, moveAuditionBuilderItem, serializeAuditionEditorFields } from "../lib/audition-form-builder-model.ts";
 // @ts-expect-error Node's built-in TypeScript loader requires the extension.
 import { standardAuditionFields } from "../lib/auditions.ts";
 
@@ -39,4 +39,16 @@ test("packet picker deduplicates defaults and preserves exact legacy category va
   assert.equal(customDirectorPacketSection(" Résumé Materials "), "resume_materials");
   assert.equal(customDirectorPacketSection("Reviewer notes"), "");
   assert.equal(customDirectorPacketSection("..."), "");
+});
+
+test("moving a question within its section leaves other sections and identifiers alone", () => {
+  const items = [
+    { id: "first", section: "contact" },
+    { id: "booking", section: "slots" },
+    { id: "second", section: "contact" }
+  ];
+  const contact = (item: typeof items[number]) => item.section === "contact";
+  assert.deepEqual(moveAuditionBuilderItem(items, 2, -1, contact).map((item) => item.id), ["second", "booking", "first"]);
+  assert.equal(moveAuditionBuilderItem(items, 0, -1, contact), items);
+  assert.equal(moveAuditionBuilderItem(items, -1, 1, contact), items);
 });

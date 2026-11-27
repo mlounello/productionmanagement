@@ -316,19 +316,22 @@ h2 {
 
 .project-workspace-tabs {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 10px 18px;
   margin: 0 0 20px;
-  overflow-x: auto;
-  padding: 4px 0 10px;
-  scrollbar-width: thin;
+  padding: 6px 0 12px;
 }
+
+.project-workspace-nav-group { display: grid; gap: 5px; min-width: 0; }
+.project-workspace-nav-group > span { color: var(--muted); font-size: 12px; font-weight: 700; }
+.project-workspace-nav-group > ul { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; margin: 0; padding: 0; }
 
 .project-workspace-tabs a {
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 999px;
   color: var(--ink);
-  flex: 0 0 auto;
+  display: block;
   font-size: 13px;
   font-weight: 750;
   padding: 9px 13px;
@@ -891,6 +894,87 @@ button:disabled {
   border-top: 1px solid var(--line);
   margin-top: 18px;
   padding-top: 18px;
+}
+
+.workspace-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.workspace-heading h2, .workspace-heading p { margin: 0; }
+.workspace-heading > div:first-child { display: grid; gap: 4px; min-width: 0; }
+
+.audition-builder-layout {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 2.6fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.audition-builder-panes { border: 0; padding: 0; margin: 0; min-width: 0; }
+
+.audition-builder-layout.with-preview {
+  grid-template-columns: minmax(155px, 1fr) minmax(0, 2fr) minmax(0, 1.7fr);
+}
+
+.audition-builder-outline,
+.audition-builder-preview {
+  background: #f8faf9;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  min-width: 0;
+}
+
+.audition-builder-layout h3 { margin: 0 0 8px; }
+.audition-builder-outline h3, .audition-question-editor h3 { scroll-margin-top: 84px; }
+.audition-outline-list { margin: 0 0 8px; padding: 0; list-style: none; }
+.audition-outline-questions { border-left: 1px solid var(--line); margin: 2px 0 6px 8px; padding-left: 6px; }
+
+button.audition-outline-item {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--ink);
+  font: inherit;
+  min-height: 34px;
+  overflow-wrap: anywhere;
+  padding: 5px 8px;
+  text-align: left;
+  width: 100%;
+}
+
+button.audition-outline-item:hover,
+button.audition-outline-item[aria-current] {
+  background: #e9f5ef;
+  border-color: #add0bc;
+  color: var(--ink);
+}
+
+.audition-draft-preview > fieldset { display: grid; gap: 12px; min-width: 0; }
+.audition-draft-preview .choice-grid { grid-template-columns: 1fr; }
+.audition-draft-preview legend { overflow-wrap: anywhere; }
+.audition-builder .audition-question-editor { grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.audition-builder :is(.stacked-form, .field, select, details, fieldset) { min-width: 0; }
+.audition-builder :is(.stacked-form, .field) { grid-template-columns: minmax(0, 1fr); }
+.audition-builder .form-actions { flex-wrap: wrap; }
+.audition-builder :is(input, select, textarea) { max-width: 100%; }
+.audition-question-editor code { overflow-wrap: anywhere; }
+.audition-builder :is(button, summary, input, select, textarea, h3):focus-visible,
+.project-workspace-tabs a:focus-visible, .directory-open-person:focus-visible {
+  outline: 2px solid var(--siena-green);
+  outline-offset: 2px;
+}
+
+@media (max-width: 1050px) {
+  .audition-builder-layout.with-preview { grid-template-columns: minmax(145px, 1fr) minmax(0, 2fr); }
+  .audition-builder-preview { grid-column: 1 / -1; }
+}
+@media (max-width: 670px) {
+  .audition-builder-layout, .audition-builder-layout.with-preview { grid-template-columns: minmax(0, 1fr); }
+  .audition-builder .form-row { grid-template-columns: minmax(0, 1fr); }
 }
 
 .audition-builder-section {
@@ -1615,6 +1699,7 @@ legend {
   border-top: 1px solid var(--line);
   color: inherit;
   cursor: pointer;
+  position: relative;
   font: inherit;
   text-align: left;
   width: 100%;
@@ -1625,6 +1710,19 @@ legend {
   background: #eef8f2;
   color: inherit;
 }
+
+button.directory-open-person {
+  background: transparent;
+  color: inherit;
+  padding: 3px;
+  text-align: left;
+  border: 0;
+  min-width: 0;
+  width: 100%;
+}
+
+button.directory-open-person:hover { color: var(--siena-green); background: transparent; }
+button.directory-open-person::after { content: ""; position: absolute; inset: 0; }
 
 .people-directory-row > span:not(.directory-name) {
   color: var(--muted);

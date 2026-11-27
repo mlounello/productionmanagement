@@ -40,6 +40,7 @@ import {
 import type { ProjectGanttSection } from "@/components/project-gantt";
 import { PeopleDirectory, type DirectoryPerson } from "@/components/people-directory";
 import { ProjectWorkspaceNav } from "@/components/project-workspace-nav";
+import { WorkspaceHeading } from "@/components/ui/workspace-heading";
 import { ProjectPosterUploader } from "@/components/project-poster-uploader";
 import { ProjectReadinessChecklist } from "@/components/project-readiness-checklist";
 import { ProjectSwitcher } from "@/components/project-switcher";
@@ -828,7 +829,7 @@ export default async function ProjectWorkspacePage({
       {workspace === "overview" ? (
         <><ProjectReadinessChecklist readiness={readiness!} projectId={typedProject.id}/>
         <section className="panel workspace-section">
-          <div className="section-heading"><div><p className="eyebrow">Needs your attention</p><h2>Project Notifications</h2><p className="muted">Items created by participant activity or an integration failure. Open a row to resolve it in the correct workspace.</p></div></div>
+          <WorkspaceHeading context="Needs your attention" title="Project Notifications" description="Open a notice to review participant activity or resolve an integration issue." />
           <div className="notification-hub">
             <CastingOverviewNotice projectId={typedProject.id}/>
             {(overviewNotifications?.[0].data ?? []).map((item) => {
@@ -1407,15 +1408,8 @@ export default async function ProjectWorkspacePage({
       </div>
 
       <section className="panel workspace-section" id="assignments" hidden={workspace !== "roles"}>
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">Main MVP Spine</p>
-            <h2>Role Assignments</h2>
-            <p className="muted">
-              Assign people to project roles. Guest artist is tracked on the assignment for future Theatre Budget sync.
-            </p>
-          </div>
-        </div>
+        <WorkspaceHeading context="Staffing" title="Role Assignments"
+          description="Assign people to project roles individually or in bulk. Guest artist status is tracked per assignment for Theatre Budget." />
         <BulkAssignmentForms
           projectId={typedProject.id}
           roles={availableAssignmentRoles.map((role) => {
