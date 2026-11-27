@@ -223,22 +223,31 @@ export async function deleteAuditionFormAction(formData:FormData){
   redirect(path(projectId,`${form.title} was deleted.`));
 }
 
-export async function saveAuditionFormBuilderAction(formData: FormData) {
+export async function saveAuditionFormBuilderAction(_previous: { error: string } | null, formData: FormData) {
   const projectId = uuid.parse(formData.get("projectId"));
   const formId = uuid.parse(formData.get("formId"));
   const { supabase } = await context(projectId);
-  const sections = z.array(sectionSchema).parse(JSON.parse(String(formData.get("sectionsJson") ?? "[]")));
-  const fields = z.array(fieldSchema).parse(JSON.parse(String(formData.get("fieldsJson") ?? "[]")));
-  if (!sections.length) redirect(path(projectId, "At least one form section is required.", true));
-  const { data: current } = await supabase.from("audition_forms").select("status, version").eq("id", formId).eq("project_id", projectId).single();
-  if (!current) redirect(path(projectId, "Audition form not found.", true));
-  if (current.status === "published") redirect(path(projectId, "Create a new version before changing a published form.", true));
-  await supabase.from("audition_form_fields").delete().eq("form_id", formId);
-  await supabase.from("audition_form_sections").delete().eq("form_id", formId);
-  const { error: sectionError } = await supabase.from("audition_form_sections").insert(sections.map(({ id: _id, ...section }) => ({ ...section, form_id: formId })));
-  if (sectionError) redirect(path(projectId, sectionError.message, true));
-  const { error: fieldError } = await supabase.from("audition_form_fields").insert(fields.map(({ id: _id, ...field }) => ({ ...field, form_id: formId })));
-  if (fieldError) redirect(path(projectId, fieldError.message, true));
+  const revision = z.string().datetime({ offset: true }).safeParse(formData.get("revision"));
+  if (!revision.success) return { error: "Could not verify this draft version. Open the form in another tab before replacing unsaved edits." };
+  let sections: unknown;
+  let fields: unknown;
+  try {
+    sections = JSON.parse(String(formData.get("sectionsJson") ?? "[]"));
+    fields = JSON.parse(String(formData.get("fieldsJson") ?? "[]"));
+  } catch {
+    return { error: "Could not read this draft. Your edits are still on this page." };
+  }
+  const validSections = z.array(sectionSchema).min(1, "Add at least one section.").safeParse(sections);
+  const validFields = z.array(fieldSchema).safeParse(fields);
+  if (!validSections.success || !validFields.success) {
+    const issue = !validSections.success ? validSections.error.issues[0] : !validFields.success ? validFields.error.issues[0] : null;
+    return { error: `Check the form before saving: ${issue?.path.join(" → ") || "form"} — ${issue?.message ?? "Invalid value."}` };
+  }
+  const { error } = await supabase.rpc("save_audition_form_definition", {
+    target_project_id: projectId, target_form_id: formId, expected_revision: revision.data,
+    section_rows: validSections.data, field_rows: validFields.data
+  });
+  if (error) return { error: error.code === "P0001" ? error.message : "The draft could not be saved. Your edits are still on this page." };
   revalidatePath(path(projectId));
   redirect(path(projectId, "Form sections and questions saved."));
 }
@@ -251,7 +260,9 @@ export async function updateAuditionFormAction(formData: FormData) {
   const title = z.string().trim().min(1).max(200).parse(formData.get("title"));
   const description = z.string().trim().max(5000).parse(formData.get("description"));
   const closesAt = String(formData.get("closesAt") ?? "").trim();
-  const { error } = await supabase.from("audition_forms").update({
+  const revision = z.string().datetime({ offset: true }).safeParse(formData.get("revision"));
+  if (!revision.success) redirect(path(projectId, "Reload the form before changing its status.", true));
+  const { data, error } = await supabase.from("audition_forms").update({
     title,
     description,
     status,
@@ -259,8 +270,9 @@ export async function updateAuditionFormAction(formData: FormData) {
     closes_at: closesAt ? new Date(closesAt).toISOString() : null,
     allow_reschedule: formData.get("allowReschedule") === "on",
     allow_cancel: formData.get("allowCancel") === "on"
-  }).eq("id", formId).eq("project_id", projectId);
+  }).eq("id", formId).eq("project_id", projectId).eq("updated_at", revision.data).select("id").maybeSingle();
   if (error) redirect(path(projectId, error.message, true));
+  if (!data) redirect(path(projectId, "The form changed since you opened it. Review the latest version before changing its status.", true));
   redirect(path(projectId, `Form saved as ${status}.`));
 }
 
@@ -282,16 +294,8 @@ export async function duplicateAuditionFormVersionAction(formData: FormData) {
   const projectId = uuid.parse(formData.get("projectId"));
   const formId = uuid.parse(formData.get("formId"));
   const { supabase } = await context(projectId);
-  const [{ data: form }, { data: sections }, { data: fields }] = await Promise.all([
-    supabase.from("audition_forms").select("title, description, version, settings, allow_reschedule, allow_cancel").eq("id", formId).eq("project_id", projectId).single(),
-    supabase.from("audition_form_sections").select("title, description, section_key, section_type, sort_order, settings").eq("form_id", formId),
-    supabase.from("audition_form_fields").select("label, field_key, field_type, required, options, sort_order, section_key, help_text, placeholder, sensitivity, profile_field, conditional_logic, export_group, settings").eq("form_id", formId)
-  ]);
-  if (!form) redirect(path(projectId, "Form not found.", true));
-  const { data: copy, error } = await supabase.from("audition_forms").insert({ ...form, project_id: projectId, title: `${form.title} v${Number(form.version) + 1}`, version: Number(form.version) + 1, status: "draft" }).select("id").single();
-  if (error || !copy) redirect(path(projectId, error?.message ?? "Could not duplicate form.", true));
-  if (sections?.length) await supabase.from("audition_form_sections").insert(sections.map((row) => ({ ...row, form_id: copy.id })));
-  if (fields?.length) await supabase.from("audition_form_fields").insert(fields.map((row) => ({ ...row, form_id: copy.id })));
+  const { error } = await supabase.rpc("copy_audition_form_version", { target_project_id: projectId, target_form_id: formId });
+  if (error) redirect(path(projectId, error.code === "P0001" ? error.message : "Could not duplicate the form.", true));
   redirect(path(projectId, "Editable draft version created."));
 }
 

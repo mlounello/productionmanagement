@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+// @ts-expect-error Node's built-in TypeScript loader requires the extension.
 import { buildSienaProductionEvents } from "../lib/siena-production-schedule.ts";
+// @ts-expect-error Node's built-in TypeScript loader requires the extension.
 import { commitmentGroupForWindow, conflictOccurrences, isMandatoryProductionCall, sortConflictWindows, type ConflictWindowSnapshot } from "../lib/rehearsal-conflicts.ts";
 
 test("standard structured schedule includes timed tech-through-strike calls",()=>{
