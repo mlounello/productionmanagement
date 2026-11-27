@@ -5,6 +5,8 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { hasProjectSchedule, ProjectScheduleDisplay, type ProjectSchedule } from "@/components/project-schedule-display";
 import { AuditionSlotSelector } from "@/components/audition-slot-selector";
 import { AuditionSubmissionForm } from "@/components/audition-submission-form";
+import { AuditionOtherChoices } from "@/components/audition-other-choices";
+import { isAuditionOtherField } from "@/lib/audition-other-choice";
 import { PrintButton } from "@/components/print-button";
 import { auditionUploadSizeLabel } from "@/lib/audition-upload";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -79,7 +81,14 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
     const options = field.field_type === "yes_no" ? ["Yes", "No"] : field.options;
     const checkbox = field.field_type === "multiple_choice" || field.field_type === "acknowledgement";
     const selected = Array.isArray(saved) ? saved : saved ? [saved] : [];
-    return <>{field.field_key==="callback_availability"?<div className="audition-callback-schedule">{callbackSessions.length?callbackSessions.map((session)=><div className="schedule-block" key={session.id}><h3>{session.title||"Callbacks"}</h3><p>{formatSession(session)}{session.location?`\n${session.location}`:""}{session.instructions?`\n${session.instructions}`:""}</p></div>):<p className="audition-empty-note">No callback date has been published for this project yet.</p>}</div>:null}<div className="choice-grid">{options.map((option) => <label className="checkbox-card" key={option}><input type={checkbox ? "checkbox" : "radio"} name={field.field_key} value={option} required={field.required && !checkbox} defaultChecked={selected.includes(option)} /><span>{option}</span></label>)}</div></>;
+    return <>{field.field_key==="callback_availability"?<div className="audition-callback-schedule">{callbackSessions.length?callbackSessions.map((session)=><div className="schedule-block" key={session.id}><h3>{session.title||"Callbacks"}</h3><p>{formatSession(session)}{session.location?`\n${session.location}`:""}{session.instructions?`\n${session.instructions}`:""}</p></div>):<p className="audition-empty-note">No callback date has been published for this project yet.</p>}</div>:null}{isAuditionOtherField(field.field_type, options) ? <AuditionOtherChoices fieldKey={field.field_key} options={options} selected={selected} multiple={checkbox} required={field.required} /> : <div className="choice-grid">{options.map((option) => <label className="checkbox-card" key={option}><input type={checkbox ? "checkbox" : "radio"} name={field.field_key} value={option} required={field.required && !checkbox} defaultChecked={selected.includes(option)} /><span>{option}</span></label>)}</div>}</>;
+  };
+  const renderQuestion = (field: Field) => {
+    const label = `${field.label}${field.required ? " *" : ""}`;
+    const content = <>{fieldHelpText(field) ? <small>{fieldHelpText(field)}</small> : null}{renderField(field)}</>;
+    return isAuditionOtherField(field.field_type, field.options)
+      ? <fieldset className="field audition-field audition-choice-field" key={field.id}><legend>{label}</legend>{content}</fieldset>
+      : <label className="field audition-field" key={field.id}><span>{label}</span>{content}</label>;
   };
   return <div className="page audition-public-page">
     <header className="page-header"><div><p className="eyebrow">{payload.project.title}</p><h1>{payload.form.title}</h1><p className="muted">{payload.form.description}</p></div></header>
@@ -96,7 +105,7 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
         return <section className={`panel audition-form-section ${fields.some((field) => field.sensitivity === "sensitive") ? "sensitive-section" : ""}`} key={section.id}>
           <h2>{section.title}</h2><p className="muted">{section.description}</p>
           {section.section_key==="schedule"?<>{auditionConflictWindows.length?<ConflictResponseEditor windows={auditionConflictWindows} calendar={auditionConflictCalendar} name="auditionConflictResponses" oneOffName="auditionOneOffConflicts"/>:hasProjectSchedule(payload.schedule)?<div className="audition-schedule"><p><strong>Review these project dates before confirming your availability.</strong></p><ProjectScheduleDisplay schedule={payload.schedule!}/></div>:<p className="setup-warning">The project schedule has not been configured yet. Staff must add it under Schedule &amp; Conflicts before this form can collect meaningful availability.</p>}</>:null}
-          <div className="stacked-form">{fields.map((field) => <label className="field audition-field" key={field.id}><span>{field.label}{field.required ? " *" : ""}</span>{fieldHelpText(field) ? <small>{fieldHelpText(field)}</small> : null}{renderField(field)}</label>)}</div>
+          <div className="stacked-form">{fields.map(renderQuestion)}</div>
         </section>;
       })}
       <button type="button" disabled>Preview only — publish to accept submissions</button>
@@ -107,7 +116,7 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
         return <section className={`panel audition-form-section ${fields.some((field) => field.sensitivity === "sensitive") ? "sensitive-section" : ""}`} key={section.id}>
           <h2>{section.title}</h2><p className="muted">{section.description}</p>
           {section.section_key==="schedule"?<>{auditionConflictWindows.length?<ConflictResponseEditor windows={auditionConflictWindows} calendar={auditionConflictCalendar} name="auditionConflictResponses" oneOffName="auditionOneOffConflicts"/>:hasProjectSchedule(payload.schedule)?<div className="audition-schedule"><p><strong>Review these project dates before confirming your availability.</strong></p><ProjectScheduleDisplay schedule={payload.schedule!}/></div>:<p className="setup-warning">The project schedule has not been configured yet. Please contact production staff before confirming your availability.</p>}</>:null}
-          <div className="stacked-form">{fields.map((field) => <label className="field audition-field" key={field.id}><span>{field.label}{field.required ? " *" : ""}</span>{fieldHelpText(field) ? <small>{fieldHelpText(field)}</small> : null}{renderField(field)}</label>)}</div>
+          <div className="stacked-form">{fields.map(renderQuestion)}</div>
         </section>;
       })}
     </AuditionSubmissionForm>}

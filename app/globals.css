@@ -1160,6 +1160,36 @@ button:disabled {
   gap: 9px;
 }
 
+.audition-other-choice {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.audition-choice-field {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+
+.audition-choice-field > legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+
+.audition-other-choice > .field {
+  flex: 1 1 210px;
+  min-width: 0;
+}
+
+.audition-other-choice input:disabled {
+  background: #edf1ef;
+  color: #52635b;
+}
+
 .audition-public-page .checkbox-card {
   align-items: center;
   background: #fbfcfb;

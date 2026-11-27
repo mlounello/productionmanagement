@@ -6,6 +6,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { applyProfileEnrichment, getVerifiedProfile } from "@/lib/profile-intake";
 import { syncAuditionCalendarSlots, syncAuditionSubmissionCalendar } from "@/lib/audition-calendar-sync";
+import { AUDITION_OTHER_DETAILS, AUDITION_OTHER_MAX_LENGTH, auditionOtherDetail, auditionOtherInputName, isAuditionOtherField, isAuditionOtherOption } from "@/lib/audition-other-choice";
 import { parseConflictResponses, parseOneOffConflicts, type ConflictCalendarSnapshot, type ConflictWindowSnapshot } from "@/lib/rehearsal-conflicts";
 
 const uuid = z.string().uuid();
@@ -42,6 +43,26 @@ export async function submitAuditionAction(formData: FormData): Promise<Audition
   const { data: form, error: formError } = await admin.from("audition_forms").select("id, project_id").eq("public_token", token).maybeSingle();
   if(formError){console.error("Audition form verification failed",{token,error:formError.message});return {ok:false,error:"We could not verify this audition form. No submission was created. Please contact production staff."};}
   if (!form) return {ok:false,error:"Audition form is unavailable."};
+  const otherKeys = [...new Set(fields.map((field) => field.field_key))]
+    .filter((key) => auditionOtherDetail(answers[key], formData.get(auditionOtherInputName(key))));
+  if (otherKeys.length) {
+    const { data: definitions, error } = await admin.from("audition_form_fields")
+      .select("field_key, field_type, options").eq("form_id", form.id).in("field_key", otherKeys);
+    if (error) return { ok: false, error: "Could not verify the Other answers. Please try submitting again." };
+    const details: Array<[string, string]> = [];
+    for (const field of definitions ?? []) {
+      if (!isAuditionOtherField(field.field_type, field.options)) continue;
+      const answer = answers[field.field_key];
+      const choices = Array.isArray(answer) ? answer : [answer];
+      if (!field.options.some((option: unknown) => isAuditionOtherOption(option) && choices.includes(option))) continue;
+      const detail = auditionOtherDetail(answer, formData.get(auditionOtherInputName(field.field_key)));
+      if (detail.length > AUDITION_OTHER_MAX_LENGTH) {
+        return { ok: false, error: `Please keep each Other answer to ${AUDITION_OTHER_MAX_LENGTH} characters or fewer.` };
+      }
+      if (detail) details.push([field.field_key, detail]);
+    }
+    if (details.length) answers[AUDITION_OTHER_DETAILS] = Object.fromEntries(details);
+  }
   const[{data:rawWindows,error:windowError},{data:rawCalendar,error:calendarError}]=await Promise.all([
     admin.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,call_type,max_call_minutes,collect_preferences,applies_to,required,instructions,schedule_category,location,include_in_audition").eq("project_id",form.project_id).eq("active",true).eq("include_in_audition",true).in("applies_to",["cast","all"]).order("sort_order").order("event_date").order("starts_at"),
     admin.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id",form.project_id).maybeSingle()
