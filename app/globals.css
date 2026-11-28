@@ -1234,6 +1234,31 @@ button.audition-outline-item[aria-current] {
 .role-interest-groups section { border-top: 1px solid var(--line); padding-top: 14px; }
 .role-interest-groups h3 { font-size: 18px; margin: 0 0 10px; }
 
+.public-role-description {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.audition-public-page .described-role-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+}
+
+.audition-public-page .described-role-grid:has(> .checkbox-card:only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.audition-public-page .checkbox-card.described-role-choice {
+  align-items: flex-start;
+}
+
+.audition-public-page .described-role-choice .public-role-description {
+  color: var(--muted);
+  display: block;
+  font-weight: 400;
+  line-height: 1.5;
+  margin-top: 4px;
+}
+
 .choice-grid {
   display: grid;
   gap: 8px;
@@ -2207,6 +2232,8 @@ button.directory-open-person::after { content: ""; position: absolute; inset: 0;
 }
 
 .role-edit-form > .checkbox-card,
+.role-edit-form > .public-role-description-field,
+.role-create-form > .public-role-description-field,
 .role-edit-form > button {
   grid-column: 1 / -1;
 }

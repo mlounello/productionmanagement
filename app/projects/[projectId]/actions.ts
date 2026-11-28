@@ -65,6 +65,7 @@ const calendarItemUpdateSchema = calendarItemSchema.extend({
 const projectRoleSchema = z.object({
   projectId: projectIdSchema,
   name: z.string().trim().min(1, "Role name is required.").max(120),
+  publicDescription: z.string().trim().max(2500, "Keep the public role description to 2,500 characters.").optional(),
   roleGroup: z.enum([
     "creative_team",
     "production_team",
@@ -85,6 +86,7 @@ const projectRoleUpdateSchema = z.object({
   id: z.string().uuid(),
   projectId: projectIdSchema,
   name: z.string().trim().min(1, "Role name is required.").max(120),
+  publicDescription: projectRoleSchema.shape.publicDescription,
   roleGroup: z.enum([
     "creative_team",
     "production_team",
@@ -482,6 +484,7 @@ export async function createProjectRoleAction(formData: FormData) {
   const parsed = projectRoleSchema.safeParse({
     projectId: requiredString(formData.get("projectId")),
     name: requiredString(formData.get("name")),
+    publicDescription: optionalString(formData.get("publicDescription")),
     roleGroup: requiredString(formData.get("roleGroup")),
     departmentId: optionalString(formData.get("departmentId")),
     budgetAccessExpected: formData.get("budgetAccessExpected") === "on",
@@ -507,6 +510,7 @@ export async function createProjectRoleAction(formData: FormData) {
   const { data: createdRole, error } = await supabase.from("project_roles").insert({
     project_id: input.projectId,
     name: input.name,
+    public_description: input.publicDescription ?? "",
     role_group: input.roleGroup,
     department: departmentName,
     budget_access_expected: input.budgetAccessExpected,
@@ -584,7 +588,7 @@ export async function copyProjectRolesAction(formData: FormData) {
   if (parsed.data.projectId === parsed.data.sourceProjectId) redirect(projectErrorPath(parsed.data.projectId, "Choose a different project."));
   const supabase = await createSupabaseServerClient();
   const [{ data: source, error: sourceError }, { data: existing, error: existingError }] = await Promise.all([
-    supabase.from("project_roles").select("name, role_group, department, description, sort_order, budget_access_expected, allows_multiple_assignments, assignment_capacity").eq("project_id", parsed.data.sourceProjectId),
+    supabase.from("project_roles").select("name, role_group, department, description, public_description, sort_order, budget_access_expected, allows_multiple_assignments, assignment_capacity").eq("project_id", parsed.data.sourceProjectId),
     supabase.from("project_roles").select("name, role_group").eq("project_id", parsed.data.projectId)
   ]);
   if (sourceError) redirect(projectErrorPath(parsed.data.projectId, sourceError.message));
@@ -613,6 +617,7 @@ export async function updateProjectRoleAction(formData: FormData) {
     id: requiredString(formData.get("id")),
     projectId: requiredString(formData.get("projectId")),
     name: requiredString(formData.get("name")),
+    publicDescription: formData.has("publicDescription") ? requiredString(formData.get("publicDescription")) : undefined,
     roleGroup: requiredString(formData.get("roleGroup")),
     departmentId: optionalString(formData.get("departmentId")),
     existingDepartment: optionalString(formData.get("existingDepartment")),
@@ -640,6 +645,7 @@ export async function updateProjectRoleAction(formData: FormData) {
     .from("project_roles")
     .update({
       name: input.name,
+      public_description: input.publicDescription,
       role_group: input.roleGroup,
       department: departmentName,
       budget_access_expected: input.budgetAccessExpected,

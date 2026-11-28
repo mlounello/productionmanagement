@@ -50,10 +50,17 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
   if (error || !data) notFound();
   const payload = data as { form: { id: string; title: string; description: string }; project: { id:string; title: string }; schedule?: ProjectSchedule; sections: Section[]; fields: Field[]; roles: Role[]; slots: Slot[]; sessions: Session[] };
   const admin=createSupabaseAdminClient();
-  const[{data:scheduleWindows},{data:scheduleCalendar}]=await Promise.all([
+  const roleIds = payload.fields.some((field) => field.field_type === "role_selector") ? payload.roles.map((role) => role.id) : [];
+  // Use only the roles already authorized by the token-scoped form response.
+  const [{ data: scheduleWindows }, { data: scheduleCalendar }, { data: roleDescriptions, error: roleDescriptionError }] = await Promise.all([
     admin.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,call_type,max_call_minutes,collect_preferences,applies_to,required,instructions,schedule_category,location,include_in_audition").eq("project_id",payload.project.id).eq("active",true).eq("include_in_audition",true).in("applies_to",["cast","all"]).order("sort_order").order("event_date").order("starts_at"),
-    admin.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id",payload.project.id).maybeSingle()
+    admin.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id",payload.project.id).maybeSingle(),
+    roleIds.length
+      ? admin.from("project_roles").select("id, public_description").eq("project_id", payload.project.id).in("id", roleIds)
+      : Promise.resolve({ data: [], error: null })
   ]);
+  if (roleDescriptionError) console.error("Unable to load public role descriptions:", roleDescriptionError.code);
+  const descriptionByRoleId = new Map((roleDescriptions ?? []).map((role) => [role.id, role.public_description]));
   const auditionConflictWindows=(scheduleWindows??[]) as ConflictWindowSnapshot[];const auditionConflictCalendar=(scheduleCalendar??null) as ConflictCalendarSnapshot;
   const profile = preview?null:await getVerifiedProfile(query?.profile, "audition", payload.form.id);
   const profileValues: Record<string, string | string[]> = profile ? {
@@ -75,7 +82,22 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
       const grouped=new Map<string,Role[]>();
       for(const role of payload.roles)grouped.set(role.role_group,[...(grouped.get(role.role_group)??[]),role]);
       const groups=[...grouped.entries()].sort(([a],[b])=>{const ai=roleGroupOrder.indexOf(a),bi=roleGroupOrder.indexOf(b);return (ai<0?999:ai)-(bi<0?999:bi)||a.localeCompare(b);});
-      return <div className="role-interest-groups"><p className="muted">Only currently vacant project roles are shown.</p>{groups.map(([group,roles])=><section key={group}><h3>{roleGroupLabel(group)}</h3><div className="choice-grid">{roles.map((role)=><label className="checkbox-card" key={role.id}><input type="checkbox" name={field.field_key} value={role.id}/><span>{role.name}</span></label>)}</div></section>)}</div>;
+      return <div className="role-interest-groups"><p className="muted">Only currently vacant project roles are shown.</p>
+        {groups.map(([group, roles]) => <section key={group}><h3>{roleGroupLabel(group)}</h3>
+          <div className={roles.some((role) => descriptionByRoleId.get(role.id)) ? "choice-grid described-role-grid" : "choice-grid"}>
+            {roles.map((role) => {
+              const description = descriptionByRoleId.get(role.id);
+              const choiceId = `role-choice-${field.id}-${role.id}`;
+              return <label className={description ? "checkbox-card described-role-choice" : "checkbox-card"} key={role.id}>
+                <input type="checkbox" name={field.field_key} value={role.id} aria-labelledby={`${choiceId}-name`} aria-describedby={description ? `${choiceId}-description` : undefined} />
+                <span><span id={`${choiceId}-name`}>{role.name}</span>
+                  {description ? <span className="public-role-description" id={`${choiceId}-description`}>{description}</span> : null}
+                </span>
+              </label>;
+            })}
+          </div>
+        </section>)}
+      </div>;
     }
     if (field.field_type === "slot_selector") {const category=field.settings?.booking_category||"general";const choices=availableSlots.filter((slot)=>(sessionById.get(slot.session_id)?.booking_category||"general")===category).map((slot)=>({id:slot.id,sessionId:slot.session_id,startsAt:slot.starts_at,label:formatSlot(slot,sessionById.get(slot.session_id))}));return choices.length?<AuditionSlotSelector fieldKey={field.field_key} required={field.required} choices={choices} sameDayAs={field.settings?.same_day_as} dependencyFilter={field.settings?.dependency_filter} sessionMap={field.settings?.session_map} condition={field.conditional_logic}/>:<p className="setup-warning">No available {category.replace(/_/g," ")} times are currently published.</p>;}
     const options = field.field_type === "yes_no" ? ["Yes", "No"] : field.options;
@@ -86,7 +108,7 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
   const renderQuestion = (field: Field) => {
     const label = `${field.label}${field.required ? " *" : ""}`;
     const content = <>{fieldHelpText(field) ? <small>{fieldHelpText(field)}</small> : null}{renderField(field)}</>;
-    return isAuditionOtherField(field.field_type, field.options)
+    return (field.field_type === "role_selector" || isAuditionOtherField(field.field_type, field.options))
       ? <fieldset className="field audition-field audition-choice-field" key={field.id}><legend>{label}</legend>{content}</fieldset>
       : <label className="field audition-field" key={field.id}><span>{label}</span>{content}</label>;
   };

@@ -117,6 +117,7 @@ type GanttSection = {
 type ProjectRole = {
   id: string;
   name: string;
+  public_description: string;
   role_group: string;
   department: string;
   playbill_sync_status: string;
@@ -397,6 +398,16 @@ function getTimeline(project: Project, items: CalendarItem[]) {
   };
 }
 
+function PublicRoleDescriptionField({ value }: { value?: string }) {
+  return (
+    <label className="field public-role-description-field">
+      <span>Public role description (optional)</span>
+      <textarea name="publicDescription" rows={3} maxLength={2500} defaultValue={value} />
+      <small>Students can see this on audition forms and in new offers and agreements. Keep internal notes out of this field.</small>
+    </label>
+  );
+}
+
 export default async function ProjectWorkspacePage({
   projectId,
   workspace,
@@ -450,7 +461,7 @@ export default async function ProjectWorkspacePage({
       .order("starts_at", { ascending: true }) : Promise.resolve({ data: [] }),
     needsRoles ? supabase
       .from("project_roles")
-      .select("id, name, role_group, department, playbill_sync_status, sync_notes, budget_access_expected, allows_multiple_assignments, assignment_capacity")
+      .select("id, name, role_group, department, public_description, playbill_sync_status, sync_notes, budget_access_expected, allows_multiple_assignments, assignment_capacity")
       .eq("project_id", typedProject.id)
       .order("role_group", { ascending: true })
       .order("name", { ascending: true }) : Promise.resolve({ data: [] }),
@@ -1235,6 +1246,7 @@ export default async function ProjectWorkspacePage({
               <span>Capacity</span>
               <input name="assignmentCapacity" type="number" min="2" max="500" placeholder="Unlimited" />
             </label>
+            <PublicRoleDescriptionField />
             <button type="submit">Add role</button>
           </form>
           <BulkRoleImport
@@ -1320,6 +1332,7 @@ export default async function ProjectWorkspacePage({
                         <input name="assignmentCapacity" type="number" min="2" max="500" defaultValue={role.assignment_capacity ?? ""} placeholder="Unlimited" />
                         <small>Leave blank for unlimited. Existing assignments are protected if you later lower this number.</small>
                       </label>
+                      <PublicRoleDescriptionField value={role.public_description} />
                       <button type="submit">Save role</button>
                     </form>
                     {playbillLink && role.playbill_sync_status === "failed" ? (

@@ -9,9 +9,9 @@ import { assignmentConfirmationExempt, assignmentUsesStudentAcceptance } from "@
 
 export async function ensureRoleAcceptanceRequest(projectId:string, assignmentId:string, actorUserId:string|null, send=true, respectAutoSend=false){
   const admin=createSupabaseAdminClient();
-  const {data:assignment,error}=await admin.from("role_assignments").select("id,person_id,status,is_guest_artist,people(full_name,preferred_name,email,person_type,is_siena_employee),project_roles(name,role_group),projects(title)").eq("id",assignmentId).eq("project_id",projectId).maybeSingle();
+  const {data:assignment,error}=await admin.from("role_assignments").select("id,person_id,status,is_guest_artist,people(full_name,preferred_name,email,person_type,is_siena_employee),project_roles(name,role_group,public_description),projects(title)").eq("id",assignmentId).eq("project_id",projectId).maybeSingle();
   if(error||!assignment) throw new Error(error?.message??"Assignment not found.");
-  const person=assignment.people as unknown as {full_name:string;preferred_name:string;email:string;person_type:string;is_siena_employee:boolean}|null; const role=assignment.project_roles as unknown as {name:string;role_group:string}|null; const project=assignment.projects as unknown as {title:string}|null;
+  const person=assignment.people as unknown as {full_name:string;preferred_name:string;email:string;person_type:string;is_siena_employee:boolean}|null; const role=assignment.project_roles as unknown as {name:string;role_group:string;public_description:string}|null; const project=assignment.projects as unknown as {title:string}|null;
   if(assignmentConfirmationExempt({isGuestArtist:Boolean(assignment.is_guest_artist),isSienaEmployee:Boolean(person?.is_siena_employee)})){
     await admin.from("role_assignments").update({
       status: person?.is_siena_employee ? "accepted" : assignment.status,
@@ -32,7 +32,30 @@ export async function ensureRoleAcceptanceRequest(projectId:string, assignmentId
   ]);
   const days=Number(projectSettings?.expires_days??14);
   let {data:request}=await admin.from("role_acceptance_requests").select("*").eq("role_assignment_id",assignmentId).maybeSingle();
-  if(!request){const customSections=type==="cast"?projectSettings?.cast_sections:projectSettings?.crew_sections;const customIntroduction=type==="cast"?projectSettings?.cast_introduction:projectSettings?.crew_introduction;const customCredits=type==="cast"?projectSettings?.cast_credit_options:projectSettings?.crew_credit_options;const snapshot={name:template.name,type:template.template_type,version:template.version,introduction:customIntroduction||template.introduction,sections:Array.isArray(customSections)?customSections:template.sections,credit_options:Array.isArray(customCredits)&&customCredits.length?customCredits:template.credit_options,project_title:project?.title??"Production",role_name:role?.name??"Role",conflict_windows:conflictWindows??[],conflict_calendar:conflictCalendar??null,schedule:{rehearsals:type==="cast"?String(projectSettings?.rehearsal_schedule??""):"",tech_and_dress:String(projectSettings?.tech_schedule??""),performances_and_strike:String(projectSettings?.performance_schedule??"")}};const created=await admin.from("role_acceptance_requests").insert({project_id:projectId,role_assignment_id:assignmentId,person_id:assignment.person_id,template_id:template.id,template_snapshot:snapshot,created_by:actorUserId,expires_at:new Date(Date.now()+days*24*60*60*1000).toISOString()}).select("*").single();if(created.error||!created.data)throw new Error(created.error?.message??"Acceptance request could not be created.");request=created.data;}
+  if (!request) {
+    const customSections=type==="cast"?projectSettings?.cast_sections:projectSettings?.crew_sections;
+    const customIntroduction=type==="cast"?projectSettings?.cast_introduction:projectSettings?.crew_introduction;
+    const customCredits=type==="cast"?projectSettings?.cast_credit_options:projectSettings?.crew_credit_options;
+    const snapshot = {
+      name: template.name, type: template.template_type, version: template.version,
+      introduction: customIntroduction || template.introduction,
+      sections: Array.isArray(customSections) ? customSections : template.sections,
+      credit_options: Array.isArray(customCredits) && customCredits.length ? customCredits : template.credit_options,
+      project_title: project?.title ?? "Production",
+      role_name: role?.name ?? "Role",
+      role_description: role?.public_description ?? "",
+      conflict_windows: conflictWindows ?? [],
+      conflict_calendar: conflictCalendar ?? null,
+      schedule: {
+        rehearsals: type==="cast" ? String(projectSettings?.rehearsal_schedule??"") : "",
+        tech_and_dress: String(projectSettings?.tech_schedule??""),
+        performances_and_strike: String(projectSettings?.performance_schedule??""),
+      },
+    };
+    const created=await admin.from("role_acceptance_requests").insert({project_id:projectId,role_assignment_id:assignmentId,person_id:assignment.person_id,template_id:template.id,template_snapshot:snapshot,created_by:actorUserId,expires_at:new Date(Date.now()+days*24*60*60*1000).toISOString()}).select("*").single();
+    if(created.error||!created.data)throw new Error(created.error?.message??"Acceptance request could not be created.");
+    request=created.data;
+  }
   await admin.from("role_assignments").update({acceptance_required:true,onboarding_status:"acceptance_pending",confirmation_status:"not_sent",status:assignment.status==="draft"?"offered":assignment.status}).eq("id",assignmentId);
   if(!send||(respectAutoSend&&projectSettings?.auto_send===false)||["accepted","declined"].includes(String(request.status)))return {status:String(request.status),warnings:[] as string[]};
   if(respectAutoSend&&["sent","opened"].includes(String(request.status)))return {status:String(request.status),warnings:[] as string[]};
