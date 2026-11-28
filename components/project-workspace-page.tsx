@@ -41,6 +41,7 @@ import type { ProjectGanttSection } from "@/components/project-gantt";
 import { PeopleDirectory, type DirectoryPerson } from "@/components/people-directory";
 import { ProjectWorkspaceNav } from "@/components/project-workspace-nav";
 import { WorkspaceHeading } from "@/components/ui/workspace-heading";
+import { temporaryEmployeeOnboardingLabel } from "@/lib/assignment-lifecycle";
 import { ProjectPosterUploader } from "@/components/project-poster-uploader";
 import { ProjectReadinessChecklist } from "@/components/project-readiness-checklist";
 import { ProjectSwitcher } from "@/components/project-switcher";
@@ -655,11 +656,15 @@ export default async function ProjectWorkspacePage({
       .map((link) => [link.local_entity_id, link])
   );
   const budgetGuestArtistsById = new Map(theatreBudgetGuestArtists.data.map((artist) => [artist.id, artist]));
-  const budgetContractByGuestArtistId = new Map(
-    theatreBudgetContractSummaries.data
-      .filter((contract) => contract.production_project_id === String(budgetProjectLink?.external_id ?? ""))
-      .map((contract) => [contract.guest_artist_id, contract])
-  );
+  const budgetProjectId = budgetProjectLink?.sync_status !== "disabled" ? budgetProjectLink?.external_id : undefined;
+  const budgetContractByGuestArtistId = new Map<string, (typeof theatreBudgetContractSummaries.data)[number]>();
+  for (const contract of theatreBudgetContractSummaries.data) {
+    if (!budgetProjectId || budgetContractByGuestArtistId.has(contract.guest_artist_id)) continue;
+    if (contract.production_project_id === budgetProjectId ||
+        (contract.engagement_type === "temporary_employee" && contract.associated_production_ids.includes(budgetProjectId))) {
+      budgetContractByGuestArtistId.set(contract.guest_artist_id, contract);
+    }
+  }
   const rolesById = new Map(roles.map((role) => [role.id, role]));
   const peopleById = new Map(peopleRows.map((person) => [person.id, person]));
   const activeAssignmentCountByRoleId = new Map<string, number>();
@@ -712,13 +717,14 @@ export default async function ProjectWorkspacePage({
       roles: personAssignments.map((assignment) => {
         const role = rolesById.get(assignment.role_id);
         const budgetLink = budgetLinksByAssignmentId.get(assignment.id);
-        const budgetContract = budgetLink ? budgetContractByGuestArtistId.get(budgetLink.external_id) : null;
+        const budgetContract = budgetLink && budgetLink.sync_status !== "disabled" ? budgetContractByGuestArtistId.get(budgetLink.external_id) : null;
+        const temporary = budgetContract?.engagement_type === "temporary_employee";
         return {
           id: assignment.id,
           name: role?.name ?? "Unknown role",
           group: role?.role_group ?? "other",
-          status: budgetContract?.workflow_status ?? assignment.status,
-          statusLabel: budgetContract ? `Contract: ${displayStatus(budgetContract.workflow_status)}` : undefined,
+          status: temporary ? assignment.status : budgetContract?.workflow_status ?? assignment.status,
+          statusLabel: temporary ? `${titleCase(assignment.status)} · ${temporaryEmployeeOnboardingLabel(budgetContract)}` : budgetContract ? `Contract: ${displayStatus(budgetContract.workflow_status)}` : undefined,
           projectTitle: typedProject.title,
           guestArtist: assignment.is_guest_artist
         };
@@ -1451,7 +1457,9 @@ export default async function ProjectWorkspacePage({
               const person = peopleById.get(assignment.person_id);
               const budgetLink = budgetLinksByAssignmentId.get(assignment.id);
               const linkedGuestArtist = budgetLink ? budgetGuestArtistsById.get(budgetLink.external_id) : null;
-              const budgetContract = budgetLink ? budgetContractByGuestArtistId.get(budgetLink.external_id) : null;
+              const budgetContract = budgetLink && budgetLink.sync_status !== "disabled" ? budgetContractByGuestArtistId.get(budgetLink.external_id) : null;
+              const temporary = budgetContract?.engagement_type === "temporary_employee";
+              const budgetMilestone = temporary ? temporaryEmployeeOnboardingLabel(budgetContract) : budgetContract ? displayStatus(budgetContract.workflow_status) : "";
               const allBudgetContracts = budgetLink ? budgetContractsByGuestArtistId.get(budgetLink.external_id) ?? [] : [];
               const offboarding = offboardingByAssignmentId.get(assignment.id);
               const paidContractAmount = budgetContract?.installments
@@ -1485,11 +1493,11 @@ export default async function ProjectWorkspacePage({
                     </div>
                     <div className="badge-row">
                       <StatusBadge
-                        status={budgetContract?.workflow_status ?? assignment.status}
-                        label={budgetContract ? `Contract: ${displayStatus(budgetContract.workflow_status)}` : titleCase(assignment.status)}
+                        status={temporary ? assignment.status : budgetContract?.workflow_status ?? assignment.status}
+                        label={temporary ? `${titleCase(assignment.status)} · ${budgetMilestone}` : budgetContract ? `Contract: ${budgetMilestone}` : titleCase(assignment.status)}
                       />
                       {!confirmationExempt ? <StatusBadge status={assignment.confirmation_status} label={`Confirmation ${titleCase(assignment.confirmation_status)}`} /> : null}
-                      {assignment.is_guest_artist ? <StatusBadge status="guest_artist" label="Guest Artist" /> : null}
+                      {assignment.is_guest_artist ? <StatusBadge status="guest_artist" label={temporary ? "Temporary Employee" : "Guest Artist"} /> : null}
                       {offboarding || budgetContract?.engagement_status === "terminated" ? <StatusBadge status="withdrawn" label="Engagement Ended" /> : null}
                       {person?.is_siena_employee ? <StatusBadge status="linked" label="Siena Employee" /> : null}
                       <StatusBadge status={playbillShowRoleLink ? "linked" : assignment.playbill_sync_status} label={`Playbill ${playbillShowRoleLink ? "Linked" : titleCase(assignment.playbill_sync_status)}`} />
@@ -1549,7 +1557,7 @@ export default async function ProjectWorkspacePage({
                               {linkedGuestArtist.email ?? "No email"}
                               {linkedGuestArtist.vendor_number ? ` · Vendor ${linkedGuestArtist.vendor_number}` : ""}
                               {!linkedGuestArtist.active ? " · Inactive" : ""}
-                              {budgetContract ? ` · Contract: ${displayStatus(budgetContract.workflow_status)}` : " · No contract associated with this production"}
+                              {budgetContract ? ` · ${temporary ? "HR" : "Contract"}: ${budgetMilestone}` : " · No hiring record associated with this production"}
                             </span>
                             <span>Matched by the friendly payee profile shown above; internal record codes are hidden.</span>
                             <div className="compact-list">
@@ -1560,7 +1568,7 @@ export default async function ProjectWorkspacePage({
                                   {contract.production_project_id !== contract.project_id ? ` · Accounted in ${contract.project_name}${contract.project_season ? ` (${contract.project_season})` : ""}` : ""}
                                   {contract.contract_role ? ` · ${contract.contract_role}` : ""}
                                   {contract.contract_number ? ` · Contract ${contract.contract_number}` : ""}
-                                  {` · ${displayStatus(contract.workflow_status)}`}
+                                  {` · ${contract.engagement_type === "temporary_employee" ? temporaryEmployeeOnboardingLabel(contract) : displayStatus(contract.workflow_status)}`}
                                   {contract.engagement_status !== "active" ? ` · ${displayStatus(contract.engagement_status)}` : ""}
                                 </span>
                               )) : <span>No Theatre Budget contracts are linked to this payee profile yet.</span>}
@@ -1645,7 +1653,7 @@ export default async function ProjectWorkspacePage({
                       ) : null}
                     </div>
                   ) : null}
-                  {assignment.is_guest_artist && appRole === "owner" && budgetContract ? (
+                  {assignment.is_guest_artist && appRole === "owner" && budgetContract && budgetContract.production_project_id === budgetProjectId ? (
                     <div className="integration-panel">
                       <div>
                         <strong>Guest Artist Offboarding</strong>
@@ -1761,12 +1769,12 @@ export default async function ProjectWorkspacePage({
                     <input name="roleId" type="hidden" value={assignment.role_id} />
                     <input name="personId" type="hidden" value={assignment.person_id} />
                     <label className="field">
-                      <span>{budgetContract ? "Contract status (from Theatre Budget)" : "Status"}</span>
+                      <span>{temporary ? "HR onboarding (from Theatre Budget)" : budgetContract ? "Contract status (from Theatre Budget)" : "Status"}</span>
                       {budgetContract ? (
                         <>
                           <input name="status" type="hidden" value={assignment.status} />
-                          <input value={displayStatus(budgetContract.workflow_status)} readOnly />
-                          <small>This status is read-only here and updates from the linked Theatre Budget contract.</small>
+                          <input value={budgetMilestone} readOnly />
+                          <small>{temporary ? "The assignment becomes accepted when Theatre Budget marks HR onboarding complete." : "This status is read-only here and updates from the linked Theatre Budget contract."}</small>
                         </>
                       ) : person?.is_siena_employee ? (
                         <>
@@ -1777,8 +1785,8 @@ export default async function ProjectWorkspacePage({
                       ) : assignment.is_guest_artist ? (
                         <>
                           <input name="status" type="hidden" value={assignment.status} />
-                          <input value="Awaiting Theatre Budget contract status" readOnly />
-                          <small>The assignment becomes accepted when the linked contract is signed and returned.</small>
+                          <input value="Awaiting linked Theatre Budget hiring record" readOnly />
+                          <small>Link the person and production in Theatre Budget. Temporary employees are accepted when HR onboarding is complete; contractors are accepted when the signed contract is returned.</small>
                         </>
                       ) : (
                         <select name="status" defaultValue={assignment.status}>
@@ -1795,7 +1803,7 @@ export default async function ProjectWorkspacePage({
                         <span>Role confirmation</span>
                         <input name="confirmationStatus" type="hidden" value="not_required" />
                         <input value="Not required" readOnly />
-                        <small>{assignment.is_guest_artist ? "The Theatre Budget contract is the acceptance record." : "Siena employment is the acceptance record."}</small>
+                        <small>{temporary ? "Completed HR onboarding is the acceptance record." : assignment.is_guest_artist ? "The Theatre Budget hiring record determines acceptance." : "Siena employment is the acceptance record."}</small>
                       </label>
                     ) : (
                       <label className="field">

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // @ts-expect-error Node's built-in TypeScript loader requires the extension.
-import { assignmentConfirmationExempt, assignmentUsesStudentAcceptance } from "../lib/assignment-lifecycle.ts";
+import { assignmentConfirmationExempt, assignmentUsesStudentAcceptance, temporaryEmployeeOnboardingLabel } from "../lib/assignment-lifecycle.ts";
 
 const migration = readFileSync(
   new URL("../supabase/migrations/202607290400_assignment_confirmation_exemptions.sql", import.meta.url),
@@ -50,4 +50,11 @@ test("Guest Artist assignment status follows the complete Theatre Budget contrac
   assert.match(contractStatusMigration, /desired_status := 'accepted'/i);
   assert.match(contractStatusMigration, /assignment\.status is distinct from desired_status/i);
   assert.match(contractStatusMigration, /after insert or delete or update of workflow_status/i);
+});
+
+test("temporary employee statuses use HR language instead of contractor milestones", () => {
+  assert.equal(temporaryEmployeeOnboardingLabel({ workflow_status: "contract_signed_returned", hr_onboarding_status: "onboarding" }), "HR Onboarding");
+  assert.equal(temporaryEmployeeOnboardingLabel({ workflow_status: "contract_signed_returned", hr_onboarding_status: "complete" }), "Onboarding Complete");
+  assert.equal(temporaryEmployeeOnboardingLabel({ workflow_status: "siena_signed", hr_onboarding_status: null }), "Onboarding Complete");
+  assert.equal(temporaryEmployeeOnboardingLabel({ workflow_status: "cancelled", hr_onboarding_status: "complete" }), "Canceled");
 });

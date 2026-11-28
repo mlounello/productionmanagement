@@ -56,12 +56,15 @@ export type TheatreBudgetContractStatus = {
   id: string;
   project_id: string;
   guest_artist_id: string;
-  workflow_status: "w9_requested" | "contract_sent" | "contract_signed_returned" | "siena_signed";
+  workflow_status: "w9_requested" | "contract_sent" | "contract_signed_returned" | "siena_signed" | "cancelled";
   updated_at: string;
 };
 
 export type TheatreBudgetContractSummary = TheatreBudgetContractStatus & {
   production_project_id: string;
+  associated_production_ids: string[];
+  engagement_type: string;
+  hr_onboarding_status: string | null;
   contract_number: string | null;
   contract_role: string | null;
   contract_value: number;
@@ -89,9 +92,11 @@ export async function fetchTheatreBudgetContractSummaries(guestArtistIds: string
   const { data, error } = await supabase
     .schema("app_theatre_budget")
     .from("contracts")
-    .select("id, project_id, production_project_id, guest_artist_id, contract_number, contract_role, contract_value, workflow_status, engagement_status, terminated_on, released_amount, updated_at, contract_installments(id, installment_number, installment_amount, status), accounting_project:projects!contracts_project_id_fkey(name, season), production_project:projects!contracts_production_project_id_fkey(name, season)")
+    .select("id, project_id, production_project_id, guest_artist_id, contract_number, contract_role, contract_value, workflow_status, engagement_type, engagement_status, hr_onboarding_status, terminated_on, released_amount, updated_at, contract_productions(project_id), contract_installments(id, installment_number, installment_amount, status), accounting_project:projects!contracts_project_id_fkey(name, season), production_project:projects!contracts_production_project_id_fkey(name, season)")
     .in("guest_artist_id", guestArtistIds)
-    .order("updated_at", { ascending: false });
+    .order("updated_at", { ascending: false })
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: true });
   if (error) return { data: [], error: error.message };
   return {
     data: (data ?? []).map((row) => {
@@ -109,6 +114,9 @@ export async function fetchTheatreBudgetContractSummaries(guestArtistIds: string
         id: String(row.id),
         project_id: String(row.project_id),
         production_project_id: String(row.production_project_id ?? row.project_id),
+        associated_production_ids: (row.contract_productions ?? []).map((production) => String(production.project_id)),
+        engagement_type: String(row.engagement_type ?? "independent_contractor"),
+        hr_onboarding_status: row.hr_onboarding_status == null ? null : String(row.hr_onboarding_status),
         guest_artist_id: String(row.guest_artist_id),
         contract_number: row.contract_number ? String(row.contract_number) : null,
         contract_role: row.contract_role ? String(row.contract_role) : null,
