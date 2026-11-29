@@ -230,7 +230,7 @@ export async function sendCommunicationCampaignAction(formData: FormData) {
         if (campaign.message_type === "audition_callback" && recipient.audition_submission_id) {
           await Promise.all([
             supabase.from("callback_invitations").update({ status: "invited", sent_at: now, updated_at: now }).eq("submission_id", recipient.audition_submission_id).in("status", ["draft", "invited"]),
-            supabase.from("audition_submissions").update({ callback_status: "invited" }).eq("id", recipient.audition_submission_id)
+            supabase.from("audition_submissions").update({ callback_status: "invited" }).eq("id", recipient.audition_submission_id).is("cancelled_at", null)
           ]);
         }
       }));

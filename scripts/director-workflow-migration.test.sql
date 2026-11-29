@@ -106,3 +106,48 @@ begin
     or (select notes from audition_reviews where submission_id=submission and reviewer_user_id=reviewer_a)<>'First director'
   then raise exception 'Archive lost history or failed to invalidate active bookings/drafts.'; end if;
 end $$;
+
+\ir ../supabase/migrations/202611290300_archive_auditions_independently.sql
+
+do $$
+declare
+  project uuid:=gen_random_uuid();
+  director_id uuid:=gen_random_uuid();
+  submission uuid:=gen_random_uuid();
+  director_role uuid:=gen_random_uuid();
+  sent_draft uuid:=gen_random_uuid();
+  unsent_draft uuid:=gen_random_uuid();
+  unrelated_draft uuid:=gen_random_uuid();
+  audition_slot uuid:=gen_random_uuid();
+  callback_slot uuid:=gen_random_uuid();
+  campaign uuid:=gen_random_uuid();
+  issued_offer uuid;
+  released_slots uuid[];
+begin
+  insert into projects values(project,'Director test production');
+  insert into people values(director_id,'Test director');
+  insert into project_roles values(director_role,project,'directorial','Director');
+  insert into role_assignments values(project,director_id,director_role,'accepted');
+  insert into audition_submissions(id,project_id,person_id,status,submitted_at,answers,slot_id)
+    values(submission,project,director_id,'submitted',now(),'{"test":"retain"}',audition_slot);
+  insert into casting_drafts(id,project_id,person_id,source_audition_submission_id)
+    values(sent_draft,project,director_id,submission),(unsent_draft,project,director_id,submission),(unrelated_draft,project,director_id,null);
+  insert into casting_offers(draft_id,status,delivery_status) values(sent_draft,'accepted','sent') returning id into issued_offer;
+  insert into callback_invitations values(project,submission,callback_slot,'booked',now()+interval '1 day',now());
+  insert into communication_campaigns values(campaign,project,'audition_callback','sending');
+  insert into communication_recipients values(campaign,submission,'sending');
+  perform set_config('test.user_id',gen_random_uuid()::text,true);
+  perform set_config('test.role','owner',true);
+  set local role authenticated;
+  released_slots:=archive_audition_applicant(project,submission);
+  reset role;
+  if released_slots is null or cardinality(released_slots)<>2 or not (audition_slot=any(released_slots) and callback_slot=any(released_slots))
+    or not exists(select 1 from audition_submissions where id=submission and cancelled_at is not null and answers->>'test'='retain')
+    or not exists(select 1 from role_assignments where project_id=project and person_id=director_id and role_id=director_role and status='accepted')
+    or not exists(select 1 from casting_drafts where id=sent_draft and status='draft')
+    or not exists(select 1 from casting_offers where id=issued_offer and status='accepted' and delivery_status='sent')
+    or not exists(select 1 from casting_drafts where id=unsent_draft and status='withdrawn')
+    or not exists(select 1 from casting_drafts where id=unrelated_draft and status='draft')
+    or not exists(select 1 from callback_invitations where submission_id=submission and status='expired')
+  then raise exception 'Archiving a director test submission did not preserve staffing, casting, and application history or release bookings.'; end if;
+end $$;
