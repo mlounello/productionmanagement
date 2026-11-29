@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { auditionRosterMatches, auditionRosterSlotLabel, type AuditionRosterSlot } from "@/lib/audition-roster";
+import { AuditionRosterFilters } from "@/components/audition-roster-filters";
 
 type Applicant = {
   id: string;
@@ -9,7 +11,7 @@ type Applicant = {
   auditionStatus: string;
   recommendation: string;
   readRoleIds: string[];
-  slotLabel: string;
+  slots: AuditionRosterSlot[];
 };
 
 type Role = { id: string; name: string };
@@ -29,15 +31,21 @@ export function AuditionRoomControl({ projectId, applicants: initial, roles }: {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
+  const [date, setDate] = useState("");
+  const [slotId, setSlotId] = useState("");
+  const slots = useMemo(() => initial.flatMap((applicant) => applicant.slots), [initial]);
 
   const visible = useMemo(() => applicants.filter((applicant) => {
-    const matchesQuery = `${applicant.name} ${applicant.email} ${applicant.slotLabel}`.toLowerCase().includes(query.toLowerCase());
+    const matchesQuery = `${applicant.name} ${applicant.email} ${applicant.slots.map(auditionRosterSlotLabel).join(" ")}`.toLowerCase().includes(query.toLowerCase());
     const matchesFilter = filter === "all"
       || (filter === "arrived" && ["checked_in", "auditioned"].includes(applicant.auditionStatus))
       || (filter === "waiting" && applicant.auditionStatus === "registered")
       || applicant.recommendation === filter;
-    return matchesQuery && matchesFilter;
-  }), [applicants, filter, query]);
+    return matchesQuery && matchesFilter && auditionRosterMatches(applicant.slots,date,slotId);
+  }).sort((a,b) => {
+    const time = (row: Applicant) => row.slots.find((slot) => auditionRosterMatches([slot],date,slotId))?.startsAt ?? "\uffff";
+    return time(a).localeCompare(time(b)) || a.name.localeCompare(b.name);
+  }), [applicants, filter, query, date, slotId]);
 
   async function patch(submissionId: string, body: Record<string, unknown>) {
     const key = `${submissionId}:${Object.keys(body)[0]}`;
@@ -90,13 +98,14 @@ export function AuditionRoomControl({ projectId, applicants: initial, roles }: {
         <option value="all">Everyone</option><option value="waiting">Not checked in</option><option value="arrived">Checked in / auditioned</option>
         {recommendations.slice(1).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
       </select></label>
+      <AuditionRosterFilters slots={slots} date={date} slotId={slotId} setDate={setDate} setSlotId={setSlotId} eventName="Audition" />
       <p className="muted audition-room-save-note">Role checkboxes identify callback or casting roles. Marking Cast creates one draft per checked role in Casting &amp; Offers; it never sends an email.</p>
     </div>
     <div className="audition-room-table-wrap">
       <table className="audition-room-table">
         <thead><tr><th className="audition-room-name">Applicant</th><th>Checked in</th>{roles.map((role) => <th key={role.id}>{role.name}</th>)}<th className="audition-room-decision">Next step</th></tr></thead>
         <tbody>{visible.map((applicant) => <tr key={applicant.id}>
-          <th scope="row"><strong>{applicant.name}</strong><span>{applicant.slotLabel || applicant.email}</span>{errors[applicant.id] ? <small className="field-error">{errors[applicant.id]}</small> : null}</th>
+          <th scope="row"><strong>{applicant.name}</strong>{applicant.slots.length ? applicant.slots.map((slot) => <span key={slot.id}>{auditionRosterSlotLabel(slot)}</span>) : <span>No audition slot booked</span>}{errors[applicant.id] ? <small className="field-error">{errors[applicant.id]}</small> : null}</th>
           <td><label className="room-check"><input type="checkbox" checked={["checked_in", "auditioned"].includes(applicant.auditionStatus)} disabled={saving[`${applicant.id}:auditionStatus`]} onChange={(event) => void setAttendance(applicant.id, event.target.checked)}/><span aria-hidden="true">✓</span></label></td>
           {roles.map((role) => <td key={role.id}><label className="room-check"><input type="checkbox" checked={applicant.readRoleIds.includes(role.id)} disabled={saving[`${applicant.id}:roleId`]} onChange={(event) => void setRead(applicant.id, role.id, event.target.checked)}/><span aria-hidden="true">✓</span></label></td>)}
           <td><select className={`room-decision room-decision-${applicant.recommendation || "none"}`} value={applicant.recommendation} disabled={saving[`${applicant.id}:recommendation`]} onChange={(event) => void setRecommendation(applicant.id, event.target.value)}>{recommendations.map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></td>

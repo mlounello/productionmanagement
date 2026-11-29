@@ -1239,6 +1239,11 @@ button.audition-outline-item[aria-current] {
   white-space: pre-wrap;
 }
 
+.audition-form-intro {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .audition-public-page .described-role-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 }

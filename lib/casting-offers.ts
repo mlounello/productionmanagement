@@ -4,6 +4,7 @@ export type OfferSection = { key: string; title: string; body: string; acknowled
 export type OfferSnapshot = {
   name: string; type: string; version: number; person_name: string; project_title: string; role_name: string;
   role_description?: string;
+  personal_message?: string;
   introduction: string; sections: OfferSection[]; credit_options: string[];
   coverage_type: string; covered_roles: string[]; additional_duties: string; actor_notes: string;
   schedule: { rehearsals: string; tech_and_dress: string; performances_and_strike: string };

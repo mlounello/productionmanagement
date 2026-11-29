@@ -464,8 +464,8 @@ export async function castAuditionSubmissionAction(formData: FormData) {
 export async function setAuditionReviewerAction(formData: FormData) {
   const projectId = uuid.parse(formData.get("projectId"));
   const userId = uuid.parse(formData.get("userId"));
-  const reviewerRole = z.enum(["director", "production_manager", "intimacy_staff"]).parse(formData.get("reviewerRole"));
-  const { supabase } = await context(projectId);
+  const reviewerRole = z.enum(["director", "production_manager", "intimacy_staff", "stage_manager"]).parse(formData.get("reviewerRole"));
+  const { supabase } = reviewerRole === "stage_manager" ? await projectManagerContext(projectId) : await context(projectId);
   const { data: membership } = await supabase.from("project_memberships").select("id").eq("project_id", projectId).eq("user_id", userId).eq("active", true).limit(1).maybeSingle();
   if (!membership) redirect(path(projectId, "Reviewer must first be an active project member.", true));
   const { error } = await supabase.from("audition_reviewer_permissions").upsert({ project_id: projectId, user_id: userId, reviewer_role: reviewerRole, active: true }, { onConflict: "project_id,user_id,reviewer_role" });

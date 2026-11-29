@@ -1,10 +1,11 @@
 "use client";
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { respondToCastingOfferAction } from "@/app/casting-offer/[token]/actions";
 import { anticipatedCreditHelp, type OfferSnapshot } from "@/lib/casting-offers";
 import { ConflictResponseEditor } from "@/components/conflict-response-editor";
 import { sanitizeRichText } from "@/lib/rich-text";
+import { reviewableAuditionConflicts } from "@/lib/rehearsal-conflicts";
 
 export function CastingOfferResponse({ token, snapshot }: { token: string; snapshot: OfferSnapshot }) {
   const [decision, setDecision] = useState("accepted");
@@ -12,6 +13,8 @@ export function CastingOfferResponse({ token, snapshot }: { token: string; snaps
   const [pending, startTransition] = useTransition();
   const messageRef = useRef<HTMLDivElement>(null);
   const router = useRouter();
+  const carried = useMemo(() => reviewableAuditionConflicts(snapshot.conflict_prefill ?? {},snapshot.conflict_windows ?? [],snapshot.conflict_calendar ?? null),[snapshot]);
+  const hasCarried = Boolean(carried.responses.length || carried.oneOffs.length || carried.generalNotes);
   useEffect(() => {
     if (!message.error && !message.success) return;
     messageRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -30,9 +33,9 @@ export function CastingOfferResponse({ token, snapshot }: { token: string; snaps
     <fieldset disabled={pending} className="casting-fieldset"><input type="hidden" name="token" value={token}/>
       <label className="field"><span>Decision</span><select name="decision" value={decision} onChange={(event) => setDecision(event.target.value)}><option value="accepted">I accept this offer</option><option value="declined">I decline this offer</option><option value="discussion">I need to discuss this offer</option></select></label>
       {decision === "accepted" ? <>
-        {snapshot.conflict_prefill?<p className="setup-success">Your audition availability has been carried forward below. Review every answer and make any final changes before accepting; this fresh response becomes the official role-acceptance record.</p>:null}
-        {snapshot.conflict_windows?.length ? <ConflictResponseEditor windows={snapshot.conflict_windows} calendar={snapshot.conflict_calendar} initialAnswers={snapshot.conflict_prefill?.responses} initialOneOff={snapshot.conflict_prefill?.one_off_conflicts} agreementSections={snapshot.sections}/> : snapshot.sections.map((section)=><section className="commitment-agreement" key={section.key}><h3>{section.title}</h3><div className="rich-render" dangerouslySetInnerHTML={{__html:sanitizeRichText(section.body)}}/>{section.requires_response?<label className="check-row agreement-check"><input type="checkbox" name={`ack_${section.key}`} required/><span className="rich-render" dangerouslySetInnerHTML={{__html:sanitizeRichText(section.acknowledgement)}}/></label>:null}</section>)}
-        <label className="field"><span>{snapshot.conflict_windows?.length ? "Additional conflict notes" : "Rehearsal conflicts"}</span><textarea name="conflicts" maxLength={6000} rows={4} defaultValue={snapshot.conflict_prefill?.general_notes??""}/><small>{snapshot.conflict_windows?.length ? "Add context that does not fit one schedule item." : "You can disclose rehearsal conflicts while accepting. Production management will review them."}</small></label>
+        {hasCarried?<p className="setup-success">Your audition conflicts are filled in where they still match the schedule. Review them, answer any new or changed dates, and make final edits before accepting.</p>:null}
+        {snapshot.conflict_windows?.length ? <ConflictResponseEditor windows={snapshot.conflict_windows} calendar={snapshot.conflict_calendar} initialAnswers={carried.responses} initialOneOff={carried.oneOffs} agreementSections={snapshot.sections}/> : snapshot.sections.map((section)=><section className="commitment-agreement" key={section.key}><h3>{section.title}</h3><div className="rich-render" dangerouslySetInnerHTML={{__html:sanitizeRichText(section.body)}}/>{section.requires_response?<label className="check-row agreement-check"><input type="checkbox" name={`ack_${section.key}`} required/><span className="rich-render" dangerouslySetInnerHTML={{__html:sanitizeRichText(section.acknowledgement)}}/></label>:null}</section>)}
+        <label className="field"><span>{snapshot.conflict_windows?.length ? "Additional conflict notes" : "Rehearsal conflicts"}</span><textarea name="conflicts" maxLength={6000} rows={4} defaultValue={carried.generalNotes}/><small>{snapshot.conflict_windows?.length ? "Add context that does not fit one schedule item." : "You can disclose rehearsal conflicts while accepting. Production management will review them."}</small></label>
         <label className="field"><span>How many credits do you currently expect to register for?</span><select name="creditChoice" required defaultValue=""><option value="">Choose your anticipated credits</option>{snapshot.credit_options.map((choice) => <option key={choice}>{choice}</option>)}</select><small>{anticipatedCreditHelp}</small></label>
         <label className="check-row"><input type="checkbox" name="electronicSignature" required/><span>By typing my full name below, I electronically sign this response and agree to the terms presented.</span></label>
       </> : null}

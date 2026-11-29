@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+// @ts-expect-error Node's TypeScript loader requires explicit extensions.
 import { auditionConfirmationEmail, auditionConfirmationPath, auditionMaterialsUrl, formatAuditionBookingTime } from "../lib/audition-confirmation-model.ts";
 
 const booking = {

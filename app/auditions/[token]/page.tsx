@@ -151,7 +151,7 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
       : <label className="field audition-field" key={field.id}><span>{label}</span>{content}</label>;
   };
   return <div className="page audition-public-page">
-    <header className="page-header"><div><p className="eyebrow">{payload.project.title}</p><h1>{edit ? "Edit your audition" : payload.form.title}</h1><p className="muted">{payload.form.description}</p></div></header>
+    <header className="page-header"><div><p className="eyebrow">{payload.project.title}</p><h1>{edit ? "Edit your audition" : payload.form.title}</h1><p className="muted audition-form-intro">{payload.form.description}</p></div></header>
     {edit && query?.edit ? <div className="panel"><p>Update your answers and any available booking choices below. Your original registration stays in place until you save.</p><Link href={auditionConfirmationPath(token, query.edit)}>Back to your audition receipt</Link></div> : null}
     {preview?<div className="audition-preview-toolbar"><p className="setup-warning"><strong>Staff preview.</strong> This link shows the current form and schedule without applicant responses. Profile verification and submission are disabled.</p><div className="audition-preview-actions"><PrintButton /></div></div>:null}
     {query?.error ? <p className="setup-warning">{query.error}</p> : null}{query?.success ? <p className="setup-success">{query.success}</p> : null}{query?.notice ? <p className="setup-success">{query.notice}</p> : null}

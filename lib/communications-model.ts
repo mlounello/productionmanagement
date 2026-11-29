@@ -10,10 +10,12 @@ export type CommunicationCandidate = {
   assignmentStatus: string;
   auditionStatus: string;
   auditionRecommendations?: string[];
+  auditionEmail?: string;
+  callbackRecommended?: boolean;
   callbackResponseUrl?: string;
 };
 
-export type AudienceSelection = { mode: "all" | "role_group" | "assignment_status" | "audition_status" | "audition_recommendation" | "individual"; value?: string; personIds?: string[] };
+export type AudienceSelection = { mode: "all" | "role_group" | "assignment_status" | "audition_status" | "audition_recommendation" | "individual" | "callback_list"; value?: string; personIds?: string[] };
 
 export function selectCommunicationCandidates(candidates: CommunicationCandidate[], selection: AudienceSelection) {
   const selected = candidates.filter((candidate) => {
@@ -23,6 +25,7 @@ export function selectCommunicationCandidates(candidates: CommunicationCandidate
     if (selection.mode === "assignment_status") return candidate.assignmentStatus === selection.value;
     if (selection.mode === "audition_status") return candidate.auditionStatus === selection.value;
     if (selection.mode === "audition_recommendation") return (candidate.auditionRecommendations ?? []).includes(selection.value ?? "");
+    if (selection.mode === "callback_list") return candidate.callbackRecommended === true;
     return (selection.personIds ?? []).includes(candidate.personId);
   });
   const byEmail = new Map<string, CommunicationCandidate>();

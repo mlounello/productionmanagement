@@ -5,6 +5,7 @@ export function CastingOfferDocument({ snapshot }: { snapshot: OfferSnapshot }) 
   return <>
     <section className="panel"><h2>{snapshot.person_name}</h2><p>Offered role: <strong>{snapshot.role_name}</strong></p>
       {snapshot.role_description ? <p className="public-role-description">{snapshot.role_description}</p> : null}
+      {snapshot.personal_message ? <p className="public-role-description">{snapshot.personal_message}</p> : null}
       {snapshot.coverage_type !== "none" ? <p>{snapshot.coverage_type === "swing" ? "Swing" : "Understudy"} covering {snapshot.covered_roles.join(", ")}</p> : null}
       <div className="rich-render" dangerouslySetInnerHTML={{ __html: sanitizeRichText(snapshot.introduction) }}/>
       <div className="rich-render" dangerouslySetInnerHTML={{ __html: sanitizeRichText(snapshot.actor_notes) }}/>

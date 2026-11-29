@@ -12,3 +12,10 @@ test("casting offer email includes the reviewed role and private response link",
   assert.match(email.html, /\/casting-offer\/00000000-0000-4000-8000-000000000000/);
   assert.doesNotMatch(email.html, /onboarding begins immediately/i);
 });
+
+test("casting offer emails include only their own frozen personal message", () => {
+  const snapshot = {person_name:"Alex", project_title:"Rent", role_name:"Ensemble", coverage_type:"none", covered_roles:[], actor_notes:"<p>Offer note.</p>", personal_message:"Thanks, Alex.\n\n<Director>"};
+  const email = castingOfferEmail({public_token:"private",snapshot} as never,"https://example.com");
+  assert.match(email.html, /<p>Thanks, Alex\.<\/p><p>&lt;Director&gt;<\/p>/);
+  assert.match(email.html, /Offer note/);
+});

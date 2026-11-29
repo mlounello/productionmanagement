@@ -151,3 +151,22 @@ export function parseOneOffConflicts(raw:string, windows:ConflictWindowSnapshot[
     for(const interval of item.unavailable)if(minutes(interval.ends_at)<=minutes(interval.starts_at))throw new Error("One-off conflict must end after it begins.");
   }return result.data;
 }
+
+/** Old or malformed audition answers must not make a new agreement uneditable. */
+export function reviewableAuditionConflicts(input: { responses?: unknown; one_off_conflicts?: unknown; general_notes?: unknown }, windows: ConflictWindowSnapshot[], calendar: ConflictCalendarSnapshot) {
+  const responses = new Map<string,ConflictWindowAnswer>();
+  const oneOffs = new Map<string,OneOffConflict>();
+  for (const raw of Array.isArray(input.responses) ? input.responses.slice(0,50) : []) {
+    try {
+      const [answer] = parseConflictResponses(JSON.stringify([raw]),windows,false);
+      if (answer) responses.set(answer.window_id,{...answer,availability:normalizedAvailability(answer.availability)});
+    } catch { /* Leave a changed or invalid window unanswered for the applicant. */ }
+  }
+  for (const raw of Array.isArray(input.one_off_conflicts) ? input.one_off_conflicts.slice(0,50) : []) {
+    try {
+      const [answer] = parseOneOffConflicts(JSON.stringify([raw]),windows,calendar);
+      if (answer) oneOffs.set(`${answer.window_id}:${answer.occurrence_date}`,answer);
+    } catch { /* The occurrence may no longer be on the schedule. */ }
+  }
+  return {responses:[...responses.values()],oneOffs:[...oneOffs.values()],generalNotes:typeof input.general_notes==="string"?input.general_notes.slice(0,6000):""};
+}
