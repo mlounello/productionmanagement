@@ -11,12 +11,14 @@ export function AuditionSubmissionForm({
   token,
   profileSession,
   fieldDefinitions,
-  children
+  children,
+  edit
 }: {
   token: string;
   profileSession: string;
   fieldDefinitions: string;
   children: ReactNode;
+  edit?: { access: string; formRevision: string; submissionRevision: string };
 }) {
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -71,11 +73,12 @@ export function AuditionSubmissionForm({
 
       const destination = new URL(`/auditions/${token}/confirmation`, window.location.origin);
       destination.searchParams.set("access", result.accessToken);
+      if (edit) destination.searchParams.set("success", "Your audition changes were saved.");
       if (warnings.length) destination.searchParams.set("warning", warnings.join(" "));
       window.location.assign(destination.toString());
     } catch (submissionError) {
       console.error("Audition submission failed", submissionError);
-      setError("We could not submit the audition form. Your information has not been lost; please try again.");
+      setError(edit ? "We couldn’t confirm that your changes were saved. Check your private audition page before trying again." : "We could not submit the audition form. Your information has not been lost; please try again.");
       setSubmitting(false);
     }
   }
@@ -84,9 +87,10 @@ export function AuditionSubmissionForm({
     <input type="hidden" name="formToken" value={token} />
     <input type="hidden" name="profileSession" value={profileSession}/>
     <input type="hidden" name="fieldDefinitions" value={fieldDefinitions} />
+    {edit ? <><input type="hidden" name="editAccess" value={edit.access} /><input type="hidden" name="formRevision" value={edit.formRevision} /><input type="hidden" name="submissionRevision" value={edit.submissionRevision} /></> : null}
     {children}
     {error ? <p className="setup-warning audition-submit-message" role="alert">{error}</p> : null}
-    {submitting ? <p className="audition-submit-progress" role="status">Submitting your audition form. Please keep this page open.</p> : null}
-    <button className="audition-submit-button" type="submit" disabled={submitting}>{submitting ? "Submitting…" : "Submit audition form"}</button>
+    {submitting ? <p className="audition-submit-progress" role="status">{edit ? "Saving your audition changes." : "Submitting your audition form."} Please keep this page open.</p> : null}
+    <button className="audition-submit-button" type="submit" disabled={submitting}>{edit ? submitting ? "Saving…" : "Save audition changes" : submitting ? "Submitting…" : "Submit audition form"}</button>
   </form>;
 }

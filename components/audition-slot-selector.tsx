@@ -1,14 +1,39 @@
 "use client";
 
-import { useEffect,useMemo,useState } from "react";
+import { useEffect,useMemo,useRef,useState } from "react";
 import { auditionDay as day, filterAuditionSlotChoices, type AuditionSlotChoice as Choice } from "@/lib/audition-slot-dependencies";
 
 type Condition={field_key?:string;value?:string};
 
 function selectedValues(name:string){return Array.from(document.getElementsByName(name)).flatMap((element)=>{const input=element as HTMLInputElement|HTMLSelectElement;if("checked" in input&&(input.type==="radio"||input.type==="checkbox"))return input.checked?[input.value]:[];return input.value?[input.value]:[];});}
-export function AuditionSlotSelector({fieldKey,required,choices,sameDayAs,dependencyFilter="same_day",sessionMap={},condition}:{fieldKey:string;required:boolean;choices:Choice[];sameDayAs?:string;dependencyFilter?:"same_day"|"mapped_sessions";sessionMap?:Record<string,string[]>;condition?:Condition}){
-  const [dependencyDay,setDependencyDay]=useState("");const [dependencySessionId,setDependencySessionId]=useState("");const [conditionValues,setConditionValues]=useState<string[]>([]);const [selected,setSelected]=useState("");
-  useEffect(()=>{const names=[sameDayAs,condition?.field_key].filter(Boolean) as string[];const update=()=>{if(sameDayAs){const source=Array.from(document.getElementsByName(sameDayAs))[0] as HTMLSelectElement|undefined;const option=source?.selectedOptions[0];const nextDay=option?.dataset.day??"";const nextSessionId=option?.dataset.sessionId??"";setDependencyDay(nextDay);setDependencySessionId((current)=>{if(current!==nextSessionId)setSelected("");return nextSessionId;});}if(condition?.field_key)setConditionValues(selectedValues(condition.field_key));};update();for(const name of names)for(const element of Array.from(document.getElementsByName(name)))element.addEventListener("change",update);return()=>{for(const name of names)for(const element of Array.from(document.getElementsByName(name)))element.removeEventListener("change",update);};},[sameDayAs,condition?.field_key]);
+export function AuditionSlotSelector({fieldKey,required,choices,sameDayAs,dependencyFilter="same_day",sessionMap={},condition,initialSelection=""}:{fieldKey:string;required:boolean;choices:Choice[];sameDayAs?:string;dependencyFilter?:"same_day"|"mapped_sessions";sessionMap?:Record<string,string[]>;condition?:Condition;initialSelection?:string}){
+  const [dependencyDay,setDependencyDay]=useState("");const [dependencySessionId,setDependencySessionId]=useState("");const [conditionValues,setConditionValues]=useState<string[]>([]);const [selected,setSelected]=useState(initialSelection);
+  const lastDependency = useRef<string | undefined>(undefined);
+  useEffect(()=>{
+    const names=[...new Set([sameDayAs,condition?.field_key].filter(Boolean) as string[])];
+    const update=()=>{
+      if(sameDayAs){
+        const source=document.getElementsByName(sameDayAs)[0] as HTMLSelectElement|undefined;
+        const option=source?.selectedOptions[0];
+        const nextDay=option?.dataset.day??"", nextSessionId=option?.dataset.sessionId??"";
+        const next=nextDay&&nextSessionId?`${nextDay}:${nextSessionId}`:"";
+        if(lastDependency.current && lastDependency.current!==next)setSelected("");
+        // A chained selector may be locked on its first render.
+        if(next||lastDependency.current!==undefined)lastDependency.current=next;
+        setDependencyDay(nextDay);setDependencySessionId(nextSessionId);
+      }
+      if(condition?.field_key)setConditionValues(selectedValues(condition.field_key));
+    };
+    const form=document.getElementsByName(fieldKey)[0]?.closest("form");
+    const onChange=(event:Event)=>{if(names.includes((event.target as HTMLInputElement)?.name))update();};
+    form?.addEventListener("change",onChange);
+    // Re-read after another selector unlocks its options without a user event.
+    const source=sameDayAs?document.getElementsByName(sameDayAs)[0]:null;
+    const observer=source?new MutationObserver(update):null;
+    if(observer&&source)observer.observe(source,{childList:true,subtree:true});
+    update();
+    return()=>{form?.removeEventListener("change",onChange);observer?.disconnect();};
+  },[fieldKey,sameDayAs,condition?.field_key]);
   const active=!condition?.field_key||!condition.value||conditionValues.includes(condition.value);
   const filtered=useMemo(()=>filterAuditionSlotChoices(choices,dependencyFilter,dependencyDay,dependencySessionId,sessionMap),[choices,dependencyFilter,dependencyDay,dependencySessionId,sessionMap]);
   const waitingForLinkedBooking=Boolean(sameDayAs)&&!dependencySessionId;const locked=!active||waitingForLinkedBooking;

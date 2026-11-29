@@ -13,6 +13,8 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sendAuditionAccessInvite } from "@/lib/audition-access-invites";
 import { readGoogleCalendarEvents, testGoogleCalendarAccess } from "@/lib/google-calendar-apps-script";
 import { syncAuditionCalendarSlots, syncAuditionSubmissionCalendar } from "@/lib/audition-calendar-sync";
+import { scheduleAuditionConfirmation } from "@/lib/audition-confirmation";
+import { auditionMaterialsUrl } from "@/lib/audition-confirmation-model";
 
 const uuid = z.string().uuid();
 const fieldSchema = z.object({
@@ -97,6 +99,25 @@ async function projectManagerContext(projectId:string){
 
 function calendarPath(projectId:string,message?:string,error?:boolean){return `${path(projectId,message,error)}#calendar-sync`;}
 
+export async function saveAuditionConfirmationSettingsAction(formData: FormData) {
+  const { projectId, supabase } = await context(String(formData.get("projectId") ?? ""));
+  const back = (message: string, error = false) => `${path(projectId, message, error)}#confirmation-email`;
+  const confirmationEnabled = formData.get("confirmationEnabled") === "on";
+  const materialsEnabled = formData.get("materialsEnabled") === "on";
+  const raw = String(formData.get("materialsUrl") ?? "").trim();
+  const url = auditionMaterialsUrl(raw);
+  if ((raw || materialsEnabled) && !url) redirect(back("Enter a valid HTTPS link to the practice materials.", true));
+  const update = supabase.from("project_google_calendar_settings").update({
+    audition_confirmation_enabled: confirmationEnabled,
+    audition_materials_enabled: materialsEnabled,
+    audition_materials_url: url,
+  }).eq("project_id", projectId);
+  const { data, error } = await (confirmationEnabled ? update.eq("enabled", true) : update).select("project_id").maybeSingle();
+  if (error) redirect(back("Could not save audition email settings. Check that the database migration has been applied.", true));
+  if (!data) redirect(back("Save and enable Google Calendar invitations before turning on automatic confirmations.", true));
+  redirect(back("Audition confirmation settings saved. Existing registrations will not be emailed."));
+}
+
 export async function saveAuditionCalendarSettingsAction(formData:FormData){
   const projectId=uuid.parse(formData.get("projectId"));const {supabase,user}=await context(projectId);
   const calendarId=z.string().trim().min(1).max(320).parse(formData.get("calendarId"));
@@ -133,6 +154,7 @@ export async function syncAuditionApplicantCalendarAction(formData:FormData){
   let result:Awaited<ReturnType<typeof syncAuditionSubmissionCalendar>>;
   try{result=await syncAuditionSubmissionCalendar(submissionId,{rediscoverVisibleEvents:true});}catch(error){redirect(`${path(projectId,error instanceof Error?error.message:"Calendar sync failed.",true)}#review`);}
   if(result.status==="skipped")redirect(`${path(projectId,"Calendar synchronization is not enabled for this project.",true)}#review`);
+  if (result.status === "synced") scheduleAuditionConfirmation(submissionId);
   const message=result.status==="synced"?"This applicant's visible calendar invitations were repaired and fully synchronized.":result.status==="partial"?`Some invitations synchronized, but another still needs attention: ${result.warnings.join(" ")}`:`Calendar synchronization failed: ${result.warnings.join(" ")}`;
   redirect(`${path(projectId,message,result.status!=="synced")}#review`);
 }
