@@ -1454,6 +1454,38 @@ button.audition-outline-item[aria-current] {
 .audition-room-save-note { align-self: center; margin: 22px 0 0; }
 .audition-room-table-wrap { max-height: calc(100vh - 280px); overflow: auto; }
 
+.director-stepper ol {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 8px;
+  list-style: none;
+  padding: 0;
+  margin: 16px 0;
+}
+.director-stepper a {
+  display: flex;
+  align-items: center;
+  min-height: 50px;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  text-decoration: none;
+}
+.director-stepper a span { font-weight: 700; }
+.director-stepper a[aria-current="step"] { background: #e6f2ec; border-color: var(--siena-green); font-weight: 700; }
+.director-step-heading { margin: 16px 0; }
+.director-step-footer { justify-content: space-between; margin-top: 18px; }
+.director-review-layout { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); text-align: left; }
+.audition-room-table .director-review-layout { max-width: min(780px, calc(100vw - 70px)); }
+.director-team-notes p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.director-review-row td { text-align: left; padding: 18px; }
+.director-campaign-list { display: flex; flex-wrap: wrap; gap: 8px 18px; padding-left: 20px; }
+.director-campaign-list a[aria-current="true"] { font-weight: 700; }
+.director-recipient-picker { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; padding: 8px; }
+.audition-control-page .audition-room-toolbar { grid-template-columns: repeat(auto-fit,minmax(min(100%, 180px),1fr)); }
+.audition-control-page .audition-room-save-note { grid-column: 1 / -1; margin: 0; }
+
 .audition-room-table {
   border-collapse: separate;
   border-spacing: 0;

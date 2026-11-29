@@ -26,10 +26,11 @@ export default async function CastingPage({ params }: { params: Promise<{ projec
   await requireUser();
   const { projectId } = await params;
   const supabase = await createSupabaseServerClient();
-  const [{ data: project }, projectAccess, appAccess] = await Promise.all([
+  const [{ data: project }, projectAccess, appAccess,{data:ownerRole}] = await Promise.all([
     supabase.from("projects").select("id,title").eq("id", projectId).maybeSingle(),
     supabase.rpc("has_project_role", { target_project_id: projectId, allowed_roles: ["project_manager", "producer"] }),
     supabase.rpc("has_app_role", { allowed_roles: ["admin", "producer"] }),
+    supabase.rpc("get_user_role"),
   ]);
   if (!project) notFound();
   if (!projectAccess.data && !appAccess.data) return <div className="page"><h1>Casting & Offers</h1><p>Only project managers and producers can prepare casting offers.</p></div>;
@@ -45,7 +46,7 @@ export default async function CastingPage({ params }: { params: Promise<{ projec
   return <div className="page">
     <header className="page-header"><div><p className="eyebrow">{project.title}</p><h1>Casting & Offers</h1><p className="muted">Prepare the company and review each actor’s proposed role.</p></div><div className="top-actions"><Link className="button secondary" href={`/projects/${projectId}/conflicts`}>Rehearsal conflicts</Link><Link className="button secondary" href={`/projects/${projectId}/onboarding`}>Project agreements & schedules</Link></div></header>
     <ProjectWorkspaceNav projectId={projectId} active="casting" />
-    {offers.error ? <p className="setup-warning">Agreement tracking needs the casting-offer database update. Draft preparation is still available.</p> : <CastingOfferTracker projectId={projectId} offers={(offers.data ?? []) as CastingOffer[]} releaseEnabled={process.env.ENABLE_CASTING_RELEASE === "true"} siteUrl={SITE_URL}/>}
+    {offers.error ? <p className="setup-warning">Agreement tracking needs the casting-offer database update. Draft preparation is still available.</p> : <CastingOfferTracker projectId={projectId} offers={(offers.data ?? []) as CastingOffer[]} releaseEnabled={process.env.ENABLE_CASTING_RELEASE === "true"} siteUrl={SITE_URL} canSend={ownerRole==="owner"}/>}
     {error ? <section className="panel"><h2>Casting is not available yet</h2><p role="alert">{drafts.error?.code === "PGRST205" || drafts.error?.code === "42P01" ? "The casting database update needs to be installed. Existing actor records and workflows remain available." : error.message}</p></section> : <CastingWorkspace projectId={projectId} projectTitle={project.title} drafts={(drafts.data ?? []) as CastingDraft[]} people={people.data ?? []} roles={roles.data ?? []} assignments={assignments.data ?? []} applicantIds={(applicants.data ?? []).map((row) => String(row.person_id))} />}
   </div>;
 }

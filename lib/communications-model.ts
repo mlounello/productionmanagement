@@ -12,6 +12,7 @@ export type CommunicationCandidate = {
   auditionRecommendations?: string[];
   auditionEmail?: string;
   callbackRecommended?: boolean;
+  callbackStatus?: string;
   callbackResponseUrl?: string;
 };
 

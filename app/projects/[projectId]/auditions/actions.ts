@@ -331,12 +331,20 @@ export async function createAuditionSessionAction(formData: FormData) {
   const interval = z.coerce.number().int().min(1).max(240).parse(formData.get("intervalMinutes"));
   const capacity = z.coerce.number().int().min(1).max(500).parse(formData.get("capacity"));
   const sessionType = z.enum(["appointments", "group_call", "workshop", "walk_in", "callback"]).parse(formData.get("sessionType"));
+  const inDirector=formData.get("directorWorkflow")==="yes";
+  const saveBack=(message:string,error=false)=>inDirector
+    ? `/projects/${projectId}/auditions/control?${new URLSearchParams({step:"invitations",[error?"error":"success"]:message})}`
+    : schedulePath(projectId,message,error);
+  if(inDirector&&sessionType!=="callback")redirect(saveBack("This step only schedules callbacks.",true));
+  const individualCallbacks=inDirector&&formData.get("callbackFormat")==="individual";
   if(sessionType==="appointments"&&capacity>1&&formData.get("allowMultipleAppointmentBookings")!=="on")redirect(schedulePath(projectId,"Generated appointments allow one applicant per time by default. Confirm that this block intentionally allows multiple people at the same appointment before saving a higher capacity.",true));
   const requestedBookingMode = z.enum(["self_book", "staff_assigned", "walk_in"]).parse(formData.get("bookingMode"));
   const bookingMode=requestedBookingMode;
   const bookingCategory=z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/).parse(String(formData.get("bookingCategory")??"general").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,""));
   const autoAssignSessionId=await linkedSessionId(supabase,projectId,formData.get("autoAssignSessionId"));
-  if (!(endsAt > startsAt)) redirect(schedulePath(projectId, "Session end must be after its start.", true));
+  if (!(endsAt > startsAt)) redirect(saveBack("Session end must be after its start.", true));
+  if(inDirector&&startsAt.getTime()<=Date.now())redirect(saveBack("Choose a future callback date and time.",true));
+  if(individualCallbacks&&Math.ceil((endsAt.getTime()-startsAt.getTime())/(interval*60_000))>500)redirect(saveBack("Choose a longer appointment interval or a shorter callback session.",true));
   const { data: session, error } = await supabase.from("audition_sessions").insert({
     project_id: projectId, title, location, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), booking_category:bookingCategory,auto_assign_session_id:autoAssignSessionId,
     interval_minutes: interval, slots_per_interval: capacity, capacity, session_type: sessionType, booking_mode: bookingMode,
@@ -346,9 +354,9 @@ export async function createAuditionSessionAction(formData: FormData) {
     ,reschedule_deadline: String(formData.get("rescheduleDeadline") ?? "") ? easternDate(String(formData.get("rescheduleDeadline"))).toISOString() : null
     ,cancel_deadline: String(formData.get("cancelDeadline") ?? "") ? easternDate(String(formData.get("cancelDeadline"))).toISOString() : null
   }).select("id").single();
-  if (error || !session) redirect(schedulePath(projectId, error?.message ?? "Could not create session.", true));
+  if (error || !session) redirect(saveBack(error?.message ?? "Could not create session.", true));
   const rows: Array<Record<string, unknown>> = [];
-  if (sessionType === "appointments") {
+  if (sessionType === "appointments" || individualCallbacks) {
     for (let cursor = startsAt.getTime(); cursor < endsAt.getTime(); cursor += interval * 60_000) {
       const slotEnd = Math.min(cursor + interval * 60_000, endsAt.getTime());
       rows.push({ session_id: session.id, starts_at: new Date(cursor).toISOString(), ends_at: new Date(slotEnd).toISOString(), capacity, slot_type: capacity === 1 ? "individual" : "group", self_bookable: bookingMode === "self_book" });
@@ -357,8 +365,11 @@ export async function createAuditionSessionAction(formData: FormData) {
     rows.push({ session_id: session.id, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), capacity, slot_type: sessionType, self_bookable: bookingMode === "self_book" });
   }
   const { error: slotsError } = await supabase.from("audition_slots").insert(rows);
-  if (slotsError) redirect(schedulePath(projectId, slotsError.message, true));
-  redirect(schedulePath(projectId, `${rows.length} audition slot${rows.length === 1 ? "" : "s"} created.`));
+  if (slotsError) {
+    if(inDirector)await supabase.from("audition_sessions").delete().eq("id",session.id).eq("project_id",projectId);
+    redirect(saveBack(slotsError.message,true));
+  }
+  redirect(saveBack(`${rows.length} ${inDirector?"callback":"audition"} slot${rows.length === 1 ? "" : "s"} created.`));
 }
 
 export async function updateAuditionSessionAction(formData:FormData){
@@ -381,8 +392,6 @@ export async function updateAuditionSubmissionAction(formData: FormData) {
   const { supabase } = await context(projectId);
   const { error } = await supabase.from("audition_submissions").update({
     audition_status: z.enum(["registered", "checked_in", "auditioned", "no_show", "cancelled"]).parse(formData.get("auditionStatus")),
-    callback_status: z.enum(["not_reviewed", "recommended", "invited", "declined", "not_called"]).parse(formData.get("callbackStatus")),
-    casting_status: z.enum(["not_reviewed", "considering", "cast", "not_cast", "withdrawn"]).parse(formData.get("castingStatus")),
     private_notes: z.string().trim().max(10000).parse(formData.get("privateNotes")),
     scheduled_starts_at: String(formData.get("scheduledStartsAt") ?? "") ? easternDate(String(formData.get("scheduledStartsAt"))).toISOString() : null,
     scheduled_ends_at: String(formData.get("scheduledEndsAt") ?? "") ? easternDate(String(formData.get("scheduledEndsAt"))).toISOString() : null,
@@ -410,13 +419,40 @@ export async function saveAuditionReviewAction(formData: FormData) {
   const projectId = uuid.parse(formData.get("projectId"));
   const submissionId = uuid.parse(formData.get("submissionId"));
   const { supabase, user } = await reviewContext(projectId);
+  const inDirector = formData.get("directorWorkflow")==="yes";
+  const report = (message:string,error=false) => inDirector
+    ? `/projects/${projectId}/auditions/control?${new URLSearchParams({ step: formData.get("reviewStage")==="callbacks"?"callbacks":"auditions", applicant:submissionId, [error?"error":"success"]:message })}`
+    : path(projectId,message,error);
+  const {data:applicant}=await supabase.from("audition_submissions").select("id").eq("project_id",projectId).eq("id",submissionId).is("cancelled_at",null).neq("status","cancelled").maybeSingle();
+  if(!applicant) redirect(report("This active applicant could not be found.",true));
+  const notes=z.string().trim().max(10000).parse(formData.get("reviewNotes"));
+  const recommendation=z.enum(["","callback","consider","cast","not_cast","discuss"]).parse(formData.get("recommendation"));
+  const callbackStage=inDirector && formData.get("reviewStage")==="callbacks";
   const { error } = await supabase.from("audition_reviews").upsert({
-    submission_id: submissionId, reviewer_user_id: user.id, rubric:{},
-    notes: z.string().trim().max(10000).parse(formData.get("reviewNotes")),
-    recommendation: z.enum(["", "callback", "consider", "cast", "not_cast", "discuss"]).parse(formData.get("recommendation"))
+    submission_id: submissionId, reviewer_user_id: user.id,
+    ...(callbackStage ? {callback_notes:notes,callback_recommendation:recommendation} : {notes,recommendation})
   }, { onConflict: "submission_id,reviewer_user_id" });
-  if (error) redirect(path(projectId, error.message, true));
-  redirect(path(projectId, "Your independent audition review was saved."));
+  if (error) redirect(report(error.message,true));
+  revalidatePath(`/projects/${projectId}/auditions/control`);
+  revalidatePath(`/projects/${projectId}/auditions`);
+  redirect(report("Your review was saved for the directing team."));
+}
+
+export async function archiveAuditionApplicantAction(formData:FormData) {
+  const projectId=uuid.parse(formData.get("projectId"));
+  const submissionId=uuid.parse(formData.get("submissionId"));
+  const {supabase}=await projectManagerContext(projectId);
+  if(formData.get("confirmed")!=="yes")redirect(`${path(projectId,"Confirm that you want to remove this applicant from the active roster.",true)}#review`);
+  const {data:slots,error}=await supabase.rpc("archive_audition_applicant",{target_project:projectId,target_submission:submissionId});
+  if(error)redirect(`${path(projectId,error.message,true)}#review`);
+  let warning=false;
+  try {
+    const result=await syncAuditionCalendarSlots(projectId,(slots??[]) as string[]);
+    warning=result.status==="failed"||result.status==="partial";
+  } catch { warning=true; }
+  revalidatePath(`/projects/${projectId}/auditions/control`);
+  revalidatePath(`/projects/${projectId}/auditions/callbacks`);
+  redirect(`${path(projectId,warning?"Applicant archived and app bookings released. Google Calendar needs attention; run Sync all current bookings.":"Applicant removed from the active roster. The submission and review history were retained.",warning)}#review`);
 }
 
 export async function resolveAuditionDuplicateAction(formData: FormData) {
@@ -443,7 +479,9 @@ export async function castAuditionSubmissionAction(formData: FormData) {
   const submissionId = uuid.parse(formData.get("submissionId"));
   const roleId = uuid.parse(formData.get("roleId"));
   const { supabase, user } = await context(projectId);
-  const { data: submission } = await supabase.from("audition_submissions").select("person_id").eq("id", submissionId).eq("project_id", projectId).single();
+  const {data:role}=await supabase.rpc("get_user_role");
+  if(role!=="owner")redirect(path(projectId,"Use the Director Workspace to prepare a casting offer for owner review.",true));
+  const { data: submission } = await supabase.from("audition_submissions").select("person_id").eq("id", submissionId).eq("project_id", projectId).is("cancelled_at",null).neq("status","cancelled").single();
   if (!submission) redirect(path(projectId, "Submission not found.", true));
   const { data: assignment, error } = await supabase.from("role_assignments").upsert({ project_id: projectId, role_id: roleId, person_id: submission.person_id, status: "draft", assignment_kind: String(formData.get("assignmentKind") ?? "primary") }, { onConflict: "role_id,person_id" }).select("id").single();
   if (error) redirect(path(projectId, error.message, true));

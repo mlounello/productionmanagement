@@ -1,5 +1,5 @@
 export const auditionTimeZone = "America/New_York";
-export type AuditionRosterSlot = { id: string; startsAt: string; title: string };
+export type AuditionRosterSlot = { id: string; startsAt: string; title: string; groupId?:string };
 
 export function auditionRosterDate(startsAt: string) {
   return new Intl.DateTimeFormat("en-CA", { dateStyle: "short", timeZone: auditionTimeZone }).format(new Date(startsAt));
@@ -10,9 +10,9 @@ export function auditionRosterSlotLabel(slot: AuditionRosterSlot) {
   return `${slot.title} · ${time}`;
 }
 
-export function auditionRosterMatches(slots: AuditionRosterSlot[], date: string, slotId: string) {
-  return (!date && !slotId) || slots.some((slot) =>
-    (!date || auditionRosterDate(slot.startsAt) === date) && (!slotId || slot.id === slotId));
+export function auditionRosterMatches(slots: AuditionRosterSlot[], date: string, slotId: string,groupId="") {
+  return (!date && !slotId&&!groupId) || slots.some((slot) =>
+    (!date || auditionRosterDate(slot.startsAt) === date) && (!slotId || slot.id === slotId) && (!groupId||slot.groupId===groupId));
 }
 
 export function auditionRosterFilters(slots: AuditionRosterSlot[]) {

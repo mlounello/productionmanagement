@@ -21,6 +21,12 @@ function route(projectId: string, kind: "success" | "error", message: string, ca
   return `/projects/${projectId}/communications?${params}`;
 }
 
+function directorCampaignRoute(projectId:string,kind:"success"|"error",message:string,campaignId?:string) {
+  const params=new URLSearchParams({step:campaignId||kind==="success"?"review":"invitations",[kind]:message});
+  if(campaignId)params.set("campaign",campaignId);
+  return `/projects/${projectId}/auditions/control?${params}`;
+}
+
 async function requireCommunicationManager(projectId: string) {
   const supabase = await createSupabaseServerClient();
   const [{ data: projectAllowed }, { data: appAllowed }] = await Promise.all([
@@ -46,7 +52,7 @@ async function loadCandidates(projectId: string) {
   for (const row of auditions ?? []) {
     const person = row.people as unknown as { full_name: string; preferred_name: string; email: string } | null;
     const reviewRows = (row.audition_reviews ?? []) as Array<{ recommendation: string }>;
-    candidates.push({ personId: String(row.person_id), auditionSubmissionId: String(row.id), email: person?.email ?? "", auditionEmail: row.applicant_email, callbackRecommended: row.room_recommendation === "callback" || row.callback_status === "recommended", fullName: person?.full_name ?? "", preferredName: person?.preferred_name ?? "", roleName: "Audition applicant", roleGroup: "auditions", assignmentStatus: "", auditionStatus: String(row.audition_status), auditionRecommendations: [...new Set(reviewRows.map((review) => String(review.recommendation)).filter(Boolean))] });
+    candidates.push({ personId: String(row.person_id), auditionSubmissionId: String(row.id), email: person?.email ?? "", auditionEmail: row.applicant_email, callbackStatus: row.callback_status, callbackRecommended: row.room_recommendation === "callback" || row.callback_status === "recommended", fullName: person?.full_name ?? "", preferredName: person?.preferred_name ?? "", roleName: "Audition applicant", roleGroup: "auditions", assignmentStatus: "", auditionStatus: String(row.audition_status), auditionRecommendations: [...new Set(reviewRows.map((review) => String(review.recommendation)).filter(Boolean))] });
   }
   return candidates;
 }
@@ -77,18 +83,27 @@ export async function createCommunicationDraftAction(formData: FormData) {
   const projectId = uuid.parse(String(formData.get("projectId") ?? ""));
   await requireCommunicationManager(projectId);
   const messageType = typeSchema.parse(String(formData.get("messageType") ?? "custom"));
+  const inDirector=formData.get("directorWorkflow")==="yes";
+  const back=(kind:"success"|"error",message:string,id?:string) => (inDirector?directorCampaignRoute:route)(projectId,kind,message,id);
+  if(inDirector&&messageType!=="audition_callback")redirect(back("error","Choose a callback invitation for this step."));
   const name = z.string().trim().min(1).max(160).parse(String(formData.get("name") ?? ""));
   const subjectTemplate = z.string().trim().min(1).max(300).parse(String(formData.get("subject") ?? ""));
   const bodyTemplate = sanitizeRichText(String(formData.get("bodyHtml") ?? ""));
-  if (!stripRichTextToPlain(bodyTemplate)) redirect(route(projectId, "error", "Email message is required."));
+  if (!stripRichTextToPlain(bodyTemplate)) redirect(back( "error", "Email message is required."));
   const selection = audienceFrom(formData);
-  if (selection.mode === "callback_list" && messageType !== "audition_callback") redirect(route(projectId,"error","The callback list is only available for callback invitations."));
+  if (selection.mode === "callback_list" && messageType !== "audition_callback") redirect(back("error","The callback list is only available for callback invitations."));
   const supabase = await createSupabaseServerClient();
   const [{ data: project }, candidates] = await Promise.all([supabase.from("projects").select("title").eq("id", projectId).single(), loadCandidates(projectId)]);
-  const candidatePool = messageType === "audition_callback" ? candidates.filter((candidate) => candidate.auditionSubmissionId).map((candidate)=>({...candidate,email:candidate.auditionEmail||candidate.email})) : candidates;
+  if(inDirector){
+    const {data:slots,error:slotError}=await supabase.from("audition_slots").select("id,audition_sessions!inner(project_id,session_type,is_published)")
+      .eq("audition_sessions.project_id",projectId).eq("audition_sessions.session_type","callback").eq("audition_sessions.is_published",true)
+      .eq("status","open").gt("starts_at",new Date().toISOString()).limit(1);
+    if(slotError||!slots?.length)redirect(back("error","Add a published callback session with an upcoming slot before preparing invitations."));
+  }
+  const candidatePool = messageType === "audition_callback" ? candidates.filter((candidate) => candidate.auditionSubmissionId && (!inDirector||!["invited","declined"].includes(candidate.callbackStatus??""))).map((candidate)=>({...candidate,email:candidate.auditionEmail||candidate.email})) : candidates;
   let selected = selectCommunicationCandidates(candidatePool, selection);
-  if (!selected.length) redirect(route(projectId, "error", "No recipients with email addresses matched that audience."));
-  if (selected.length > 500) redirect(route(projectId, "error", "A campaign may contain at most 500 recipients. Narrow the audience and create another draft."));
+  if (!selected.length) redirect(back( "error", "No recipients with email addresses matched that audience."));
+  if (selected.length > 500) redirect(back( "error", "A campaign may contain at most 500 recipients. Narrow the audience and create another draft."));
   const callbackNotes = new Map<string,string>();
   if (messageType === "audition_callback") {
     const submissionIds = selected.map((candidate) => candidate.auditionSubmissionId).filter((id): id is string => Boolean(id));
@@ -97,31 +112,34 @@ export async function createCommunicationDraftAction(formData: FormData) {
     const missing = submissionIds.filter((id) => !existingIds.has(id)).map((submissionId) => ({ project_id: projectId, submission_id: submissionId, created_by: user.id, expires_at: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString() }));
     if (missing.length) {
       const { error: inviteError } = await supabase.from("callback_invitations").insert(missing);
-      if (inviteError) redirect(route(projectId, "error", `Callback links could not be prepared: ${inviteError.message}`));
+      if (inviteError) redirect(back( "error", `Callback links could not be prepared: ${inviteError.message}`));
     }
     const { data: invitations, error: invitationError } = await supabase.from("callback_invitations").select("submission_id,public_token").in("submission_id", submissionIds);
-    if (invitationError) redirect(route(projectId, "error", `Callback links could not be loaded: ${invitationError.message}`));
+    if (invitationError) redirect(back( "error", `Callback links could not be loaded: ${invitationError.message}`));
     const tokenBySubmission = new Map((invitations ?? []).map((row) => [String(row.submission_id), String(row.public_token)]));
-    if (submissionIds.some((id)=>!tokenBySubmission.has(id))) redirect(route(projectId,"error","One or more private callback links could not be loaded. No campaign was created."));
+    if (submissionIds.some((id)=>!tokenBySubmission.has(id))) redirect(back("error","One or more private callback links could not be loaded. No campaign was created."));
     const { data: notes, error: notesError } = await createSupabaseAdminClient().from("audition_applicant_messages")
       .select("submission_id,callback_note").in("submission_id",submissionIds);
-    if (notesError) redirect(route(projectId,"error","Applicant messages could not be loaded. No campaign was created."));
+    if (notesError) redirect(back("error","Applicant messages could not be loaded. No campaign was created."));
     for (const note of notes??[]) callbackNotes.set(note.submission_id,note.callback_note);
     const base = (process.env.NEXT_PUBLIC_SITE_URL || "https://productionmanagement.mlounello.com").replace(/\/+$/, "");
     selected = selected.map((candidate) => ({ ...candidate, callbackResponseUrl: `${base}/callbacks/${tokenBySubmission.get(candidate.auditionSubmissionId ?? "")}` }));
   }
   const audienceDescription = selection.mode === "all" ? (messageType === "audition_callback" ? "All audition applicants" : "All assigned people and audition applicants") : selection.mode === "individual" ? `${selected.length} selected people` : `${communicationTypeLabel(selection.mode)}: ${selection.value}`;
   const { data: campaign, error } = await supabase.from("communication_campaigns").insert({ project_id: projectId, template_id: String(formData.get("templateId") || "") || null, name, message_type: messageType, subject_template: subjectTemplate, body_template: bodyTemplate, audience_description: audienceDescription, audience_filter: selection, recipient_count: selected.length, created_by: user.id }).select("id").single();
-  if (error || !campaign) redirect(route(projectId, "error", error?.message ?? "Could not create campaign draft."));
+  if (error || !campaign) redirect(back( "error", error?.message ?? "Could not create campaign draft."));
   const rows = selected.map((candidate) => {
     const rendered = renderCommunication(subjectTemplate, bodyTemplate, communicationVariables(candidate, project?.title ?? "this production"));
     const note = applicantPersonalMessageHtml(callbackNotes.get(candidate.auditionSubmissionId ?? ""));
-    return { campaign_id: campaign.id, person_id: candidate.personId, role_assignment_id: candidate.assignmentId ?? null, audition_submission_id: candidate.auditionSubmissionId ?? null, to_email: candidate.email, display_name: candidate.preferredName || candidate.fullName, role_name: candidate.roleName, role_group: candidate.roleGroup, subject: rendered.subject, body: note ? `${rendered.body}<p><strong>A note from the directing team</strong></p>${note}` : rendered.body };
+    const privateLink=candidate.callbackResponseUrl&&!rendered.body.includes(candidate.callbackResponseUrl)
+      ? renderCommunication("",'<p><a href="{{callback_response_url}}">Choose or confirm your callback time</a></p>',{callback_response_url:candidate.callbackResponseUrl}).body:"";
+    const body=rendered.body+privateLink+(note?`<p><strong>A note from the directing team</strong></p>${note}`:"");
+    return { campaign_id: campaign.id, person_id: candidate.personId, role_assignment_id: candidate.assignmentId ?? null, audition_submission_id: candidate.auditionSubmissionId ?? null, to_email: candidate.email, display_name: candidate.preferredName || candidate.fullName, role_name: candidate.roleName, role_group: candidate.roleGroup, subject: rendered.subject, body };
   });
   const { error: recipientError } = await supabase.from("communication_recipients").insert(rows);
-  if (recipientError) { await supabase.from("communication_campaigns").delete().eq("id", campaign.id); redirect(route(projectId, "error", recipientError.message)); }
+  if (recipientError) { await supabase.from("communication_campaigns").delete().eq("id", campaign.id); redirect(back( "error", recipientError.message)); }
   revalidatePath(`/projects/${projectId}/communications`);
-  redirect(route(projectId, "success", `Draft created for ${rows.length} recipient${rows.length === 1 ? "" : "s"}. Review it before sending.`, campaign.id));
+  redirect(back( "success", `Draft created for ${rows.length} recipient${rows.length === 1 ? "" : "s"}. Review it before sending.`, campaign.id));
 }
 
 export async function sendCommunicationTestAction(formData: FormData) {
@@ -131,10 +149,19 @@ export async function sendCommunicationTestAction(formData: FormData) {
   const testEmail = z.string().trim().email().parse(String(formData.get("testEmail") ?? ""));
   await requireCommunicationManager(projectId);
   const supabase = await createSupabaseServerClient();
+  const {data:campaign}=await supabase.from("communication_campaigns").select("message_type").eq("project_id",projectId).eq("id",campaignId).maybeSingle();
+  if(!campaign)redirect(route(projectId,"error","Campaign not found.",campaignId));
+  const isCallback=campaign.message_type==="audition_callback";
+  if(isCallback){
+    const {data:role}=await supabase.rpc("get_user_role");
+    if(role!=="owner"||testEmail.toLowerCase()!==user.email?.toLowerCase())
+      redirect(route(projectId,"error","Only the owner can send a callback test, and only to their signed-in email address.",campaignId));
+  }
   const { data: recipient } = await supabase.from("communication_recipients").select("subject, body").eq("campaign_id", campaignId).order("created_at").limit(1).maybeSingle();
   if (!recipient) redirect(route(projectId, "error", "This draft has no preview recipient.", campaignId));
   const subject = `[TEST] ${recipient.subject}`;
-  const body = `<div><strong>TEST ONLY</strong> — This preview was sent only to ${testEmail}.</div>${recipient.body}`;
+  const previewBody=isCallback ? recipient.body.replace(/https?:\/\/[^\s"'<>]+\/callbacks\/[0-9a-f-]+/gi,"#callback-link-removed-from-test") : recipient.body;
+  const body = `<div><strong>TEST ONLY</strong> — This preview was sent only to ${testEmail}.${isCallback?" The private callback link has been removed.":""}</div>${previewBody}`;
   try {
     const provider = await sendHtmlEmail({ to: testEmail, subject, html: body });
     await supabase.from("email_messages").insert({ project_id: projectId, campaign_id: campaignId, message_type: "communication_test", to_email: testEmail, subject, body, status: "sent", provider_message_id: provider.id, sent_at: new Date().toISOString(), created_by: user.id });
@@ -149,19 +176,37 @@ export async function sendCommunicationCampaignAction(formData: FormData) {
   const user = await requireUser();
   const projectId = uuid.parse(String(formData.get("projectId") ?? ""));
   const campaignId = uuid.parse(String(formData.get("campaignId") ?? ""));
-  if (formData.get("confirmSend") !== "on") redirect(route(projectId, "error", "Confirm that you reviewed the recipients and message before sending.", campaignId));
+  const back=(kind:"success"|"error",message:string,id?:string) =>
+    (formData.get("directorWorkflow")==="yes"?directorCampaignRoute:route)(projectId,kind,message,id);
+  if (formData.get("confirmSend") !== "on") redirect(back( "error", "Confirm that you reviewed the recipients and message before sending.", campaignId));
   await requireCommunicationManager(projectId);
   const supabase = await createSupabaseServerClient();
   const { data: campaign } = await supabase.from("communication_campaigns").select("id, message_type, status").eq("id", campaignId).eq("project_id", projectId).maybeSingle();
-  if (!campaign || !["draft", "partial", "sending"].includes(campaign.status)) redirect(route(projectId, "error", "This campaign is not available to send.", campaignId));
+  if (!campaign || !["draft", "partial", "sending"].includes(campaign.status)) redirect(back( "error", "This campaign is not available to send.", campaignId));
+  if(campaign.message_type==="audition_callback"){
+    const {data:role}=await supabase.rpc("get_user_role");
+    if(role!=="owner")redirect(back("error","Only the Production Management owner can send callback invitations.",campaignId));
+  }
   const { data: recipients, error } = await supabase.from("communication_recipients").select("id, person_id, audition_submission_id, to_email, subject, body, status").eq("campaign_id", campaignId).in("status", ["draft", "failed", "sending"]).order("display_name");
-  if (error) redirect(route(projectId, "error", error.message, campaignId));
+  if (error) redirect(back( "error", error.message, campaignId));
+  if(campaign.message_type==="audition_callback" && recipients?.length){
+    const ids=[...new Set(recipients.map((recipient)=>recipient.audition_submission_id).filter((id):id is string=>Boolean(id)))];
+    const [{data:active,error:activeError},{data:invites,error:inviteError}]=await Promise.all([
+      supabase.from("audition_submissions").select("id").eq("project_id",projectId).in("id",ids).is("cancelled_at",null).neq("status","cancelled"),
+      supabase.from("callback_invitations").select("submission_id,status,expires_at,sent_at").eq("project_id",projectId).in("submission_id",ids),
+    ]);
+    const eligible=new Set((invites??[]).filter((invite)=>invite.status==="draft"||invite.status==="invited")
+      .filter((invite)=>(formData.get("directorWorkflow")!=="yes"||!invite.sent_at)&&(!invite.expires_at||Date.parse(invite.expires_at)>Date.now())).map((invite)=>invite.submission_id));
+    if(activeError||inviteError||active?.length!==ids.length||recipients.some((recipient)=>!recipient.audition_submission_id||!eligible.has(recipient.audition_submission_id))){
+      redirect(back("error","An applicant was removed or a callback invitation is no longer available. Prepare a fresh review draft before sending.",campaignId));
+    }
+  }
   if (!recipients?.length) {
     const { data: existing } = await supabase.from("communication_recipients").select("status").eq("campaign_id", campaignId);
     const existingSent = (existing ?? []).filter((row) => row.status === "sent").length;
     const existingFailed = (existing ?? []).filter((row) => row.status === "failed").length;
     await supabase.from("communication_campaigns").update({ status: existingFailed ? "partial" : "sent", sent_count: existingSent, failed_count: existingFailed, sent_at: existingSent ? new Date().toISOString() : null }).eq("id", campaignId);
-    redirect(route(projectId, "success", "Campaign delivery states reconciled; no unsent recipients remain.", campaignId));
+    redirect(back( "success", "Campaign delivery states reconciled; no unsent recipients remain.", campaignId));
   }
   await supabase.from("communication_campaigns").update({ status: "sending", reviewed_by: user.id, reviewed_at: new Date().toISOString() }).eq("id", campaignId);
   for (let start = 0; start < recipients.length; start += 100) {
@@ -201,7 +246,7 @@ export async function sendCommunicationCampaignAction(formData: FormData) {
   await supabase.from("communication_campaigns").update({ status, sent_count: sent, failed_count: failed, sent_at: sent ? new Date().toISOString() : null }).eq("id", campaignId);
   if (campaign.message_type === "recognition" && sent) await supabase.from("profile_accomplishments").update({ notified_at: new Date().toISOString() }).eq("announcement_campaign_id", campaignId);
   revalidatePath(`/projects/${projectId}/communications`);
-  redirect(route(projectId, failed ? "error" : "success", failed ? `${sent} sent; ${failed} failed. Review errors and retry only failed recipients.` : `${sent} email${sent === 1 ? "" : "s"} sent.`, campaignId));
+  redirect(back( failed ? "error" : "success", failed ? `${sent} sent; ${failed} failed. Review errors and retry only failed recipients.` : `${sent} email${sent === 1 ? "" : "s"} sent.`, campaignId));
 }
 
 export async function cancelCommunicationCampaignAction(formData: FormData) {
@@ -210,6 +255,14 @@ export async function cancelCommunicationCampaignAction(formData: FormData) {
   const campaignId = uuid.parse(String(formData.get("campaignId") ?? ""));
   await requireCommunicationManager(projectId);
   const supabase = await createSupabaseServerClient();
+  if(formData.get("directorWorkflow")==="yes"){
+    const {data:role}=await supabase.rpc("get_user_role");
+    if(role!=="owner")redirect(directorCampaignRoute(projectId,"error","Only the owner can discard a batch from final review.",campaignId));
+    const {data,error}=await supabase.from("communication_campaigns").update({status:"cancelled"})
+      .eq("id",campaignId).eq("project_id",projectId).eq("message_type","audition_callback").eq("status","draft").select("id").maybeSingle();
+    if(error||!data)redirect(directorCampaignRoute(projectId,"error","Only an unsent callback draft can be discarded here.",campaignId));
+    redirect(directorCampaignRoute(projectId,"success","Draft discarded. No invitation was sent."));
+  }
   await supabase.from("communication_campaigns").update({ status: "cancelled" }).eq("id", campaignId).eq("project_id", projectId).in("status", ["draft", "partial", "sending"]);
   redirect(route(projectId, "success", "Campaign cancelled. No unsent recipients were contacted."));
 }

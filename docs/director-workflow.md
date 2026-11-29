@@ -1,0 +1,11 @@
+# Director Workspace
+
+Apply `202611290200_director_workflow.sql` before deploying. It adds separate callback-round notes and attendance, permits assigned directors to prepare eligible cast drafts, and adds a confirmed archive action.
+
+1. **Audition groups:** Filter by group, date, or slot and check people in. Open **Review notes** for your own notes and recommendation. Other authorized reviewers’ notes appear below. Use **Team decision** and the role checkboxes for the shared callback or casting decision. Setting Cast makes drafts, not assignments.
+2. **Prepare callbacks:** Add a group session or generate individual appointments. Save any per-applicant callback note, then prepare a named batch for recommended or individually selected applicants. Prepare separate batches for different groups if needed.
+3. **Run callbacks:** Work through confirmed applicants. Callback attendance and personal notes are separate from the first round; the first-round reviews remain available for reference. Use the shared team decision to decide on offers.
+4. **Prepare offers:** Confirm the role, optional coverage, duties, and message. **Save and prepare for owner review** creates the exact agreement without sending. Audition conflicts still prefill through the existing casting handoff.
+5. **Owner review & send:** The owner reviews the exact callback messages or offer previews and explicitly sends. Directors do not gain delivery permissions. Acceptance and official release remain separate.
+
+Use **Auditions → Applicants → Remove applicant** to archive an application after confirmation. It releases audition availability, expires callback links, withdraws eligible unsent drafts, and attempts Calendar cleanup. It does not delete the person, files, notes, or applicant record. An issued offer, active assignment, or callback delivery in progress must be resolved before removal.

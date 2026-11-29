@@ -4,6 +4,7 @@ import { createSupabaseRouteClient } from "@/lib/supabase-route";
 
 const bodySchema = z.union([
   z.object({ auditionStatus: z.enum(["registered", "checked_in", "auditioned", "no_show"]) }),
+  z.object({ callbackAttendance: z.enum(["registered", "checked_in", "auditioned", "no_show"]) }),
   z.object({ recommendation: z.enum(["", "callback", "consider", "cast", "not_cast", "discuss"]), roleIds: z.array(z.string().uuid()).max(100) }),
   z.object({ roleId: z.string().uuid(), read: z.boolean() })
 ]);
@@ -18,10 +19,15 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const parsed = bodySchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return applyCookies(NextResponse.json({ error: "Invalid audition-room update." }, { status: 400 }));
 
-  const { data: submission } = await supabase.from("audition_submissions").select("id").eq("id", submissionId).eq("project_id", projectId).maybeSingle();
+  const { data: submission } = await supabase.from("audition_submissions").select("id").eq("id", submissionId).eq("project_id", projectId).is("cancelled_at",null).neq("status","cancelled").maybeSingle();
   if (!submission) return applyCookies(NextResponse.json({ error: "Applicant submission not found." }, { status: 404 }));
 
-  if ("auditionStatus" in parsed.data) {
+  if ("callbackAttendance" in parsed.data) {
+    const {data:invite}=await supabase.from("callback_invitations").select("id").eq("project_id",projectId).eq("submission_id",submissionId).eq("status","booked").maybeSingle();
+    if(!invite)return applyCookies(NextResponse.json({error:"Only a confirmed callback can be checked in."},{status:409}));
+    const {error}=await supabase.from("audition_submissions").update({callback_attendance:parsed.data.callbackAttendance}).eq("id",submissionId).eq("project_id",projectId).is("cancelled_at",null);
+    if(error)return applyCookies(NextResponse.json({error:error.message},{status:500}));
+  } else if ("auditionStatus" in parsed.data) {
     const { error } = await supabase.from("audition_submissions").update({
       audition_status: parsed.data.auditionStatus,
       checked_in_at: parsed.data.auditionStatus === "checked_in" ? new Date().toISOString() : null

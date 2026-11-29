@@ -14,7 +14,7 @@ import { SITE_URL } from "@/lib/config";
 import type { CastingOffer } from "@/lib/casting-offers";
 import { notifyProjectManagers } from "@/lib/project-admin-notifications";
 
-export async function saveCastingDraftAction(formData: FormData): Promise<{ error?: string; success?: string }> {
+export async function saveCastingDraftAction(formData: FormData): Promise<{ error?: string; success?: string; draftId?: string; revision?: number }> {
   await requireUser();
   const parsed = castingDraftSchema.safeParse({
     projectId: formData.get("projectId"), id: formData.get("id") || undefined,
@@ -34,12 +34,12 @@ export async function saveCastingDraftAction(formData: FormData): Promise<{ erro
   };
   // User-scoped client/RLS: never use the service credential for draft edits.
   const result = input.id
-    ? await supabase.from("casting_drafts").update(values).eq("id", input.id).eq("project_id", input.projectId).eq("revision", input.revision!).eq("status", "draft").select("id").maybeSingle()
-    : await supabase.from("casting_drafts").insert(values).select("id").single();
+    ? await supabase.from("casting_drafts").update(values).eq("id", input.id).eq("project_id", input.projectId).eq("revision", input.revision!).eq("status", "draft").select("id,revision").maybeSingle()
+    : await supabase.from("casting_drafts").insert(values).select("id,revision").single();
   if (result.error) return { error: result.error.code === "23505" ? "This person already has an active draft for that role. Open their existing draft." : result.error.message };
   if (!result.data) return { error: "This draft changed or you no longer have access. Close and reopen it before editing." };
   revalidatePath(`/projects/${input.projectId}/casting`);
-  return { success: "Casting draft saved. No email sent or assignment created." };
+  return { success: "Casting draft saved. No email sent or assignment created.",draftId:result.data.id,revision:result.data.revision };
 }
 
 export async function setCastingDraftStatusAction(formData: FormData): Promise<{ error?: string; success?: string }> {
@@ -73,6 +73,8 @@ export async function sendCastingOffersAction(formData: FormData): Promise<{ err
   const parsed = z.object({ projectId: z.string().uuid(), ids: z.array(z.string().uuid()).min(1).max(100), confirmed: z.literal("send") }).safeParse({ projectId: formData.get("projectId"), ids: formData.getAll("offerId"), confirmed: formData.get("confirmed") });
   if (!parsed.success) return { error: "Select prepared offers and confirm that you reviewed the recipients, roles, and email preview." };
   const supabase = await createSupabaseServerClient();
+  const {data:ownerRole}=await supabase.rpc("get_user_role");
+  if(ownerRole!=="owner")return {error:"Only the Production Management owner can review and send casting offers."};
   const admin = createSupabaseAdminClient();
   let sent = 0, queued = 0; const problems: string[] = [];
   for (const id of [...new Set(parsed.data.ids)]) {
@@ -108,6 +110,7 @@ export async function sendCastingOffersAction(formData: FormData): Promise<{ err
   }
   await admin.from("audit_log").insert({ entity_type: "project", entity_id: parsed.data.projectId, action: "casting_offers_send_reviewed", after_value: { requested: parsed.data.ids.length, sent, queued, problems: problems.length }, changed_by: user.id, reason: "Reviewed casting offer send" });
   revalidatePath(`/projects/${parsed.data.projectId}/casting`);
+  revalidatePath(`/projects/${parsed.data.projectId}/auditions/control`);
   return { success: `${sent} offer${sent === 1 ? "" : "s"} accepted by Gmail${queued ? `; ${queued} remain safely queued` : ""}.`, ...(problems.length ? { error: problems.join(" ") } : {}) };
 }
 

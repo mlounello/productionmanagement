@@ -1,61 +1,137 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AuditionRoomControl } from "@/components/audition-room-control";
-import { ProjectWorkspaceNav } from "@/components/project-workspace-nav";
+import { DirectorCallbackPanel } from "@/components/director-callback-panel";
+import { DirectorCallbackDraft, DirectorCallbackSetup } from "@/components/director-callback-setup";
+import { DirectorOffers } from "@/components/director-offers";
+import { DirectorSendReview } from "@/components/director-send-review";
+import type { DirectorReview } from "@/components/director-review-notes";
+import { FeedbackBanner } from "@/components/ui/feedback-banner";
 import { requireUser } from "@/lib/auth";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import type { AuditionRosterSlot } from "@/lib/audition-roster";
+import { canPoolDirectorReview,directorStep,directorSteps } from "@/lib/director-workflow";
 
-export const dynamic = "force-dynamic";
+export const dynamic="force-dynamic";
 
-function text(value: unknown) { return Array.isArray(value) ? value.join(", ") : String(value ?? ""); }
-type BookedSlot = { id: string; starts_at: string; audition_sessions: { title: string; session_type: string } | null };
-function rosterSlots(row: { audition_submission_slots?: Array<{ audition_slots: BookedSlot | null }> }): AuditionRosterSlot[] {
-  return (row.audition_submission_slots ?? []).flatMap(({audition_slots: slot}) =>
-    slot && slot.audition_sessions?.session_type !== "callback" ? [{id:slot.id,startsAt:slot.starts_at,title:slot.audition_sessions?.title ?? "Audition"}] : [])
-    .sort((a,b) => a.startsAt.localeCompare(b.startsAt));
-}
+type BookedSlot={id:string;session_id:string;starts_at:string;audition_sessions:{title:string;session_type:string}|null};
+type ApplicantRow={
+  id:string;person_id:string;applicant_email:string;audition_status:string;callback_status:string;callback_attendance:string;room_recommendation:string;
+  people:{full_name:string;preferred_name:string;email:string}|null;
+  audition_submission_slots:Array<{audition_slots:BookedSlot|null}>;
+  callback:{status:string;audition_slots:BookedSlot|null}|null;
+};
 
-export default async function AuditionControlPage({ params }: { params: Promise<{ projectId: string }> }) {
-  await requireUser();
-  const { projectId } = await params;
-  const supabase = await createSupabaseServerClient();
-  const [{ data: project }, { data: allowed }, { data: roles }, { data: reads }] = await Promise.all([
-    supabase.from("projects").select("id,title").eq("id", projectId).maybeSingle(),
-    supabase.rpc("can_manage_auditions", { target_project_id: projectId }),
-    supabase.from("project_roles").select("id,name").eq("project_id", projectId).eq("role_group", "cast").order("name"),
-    supabase.from("audition_character_reads").select("submission_id,project_role_id"),
+const toSlot=(slot:BookedSlot):AuditionRosterSlot=>({id:slot.id,groupId:slot.session_id,startsAt:slot.starts_at,title:slot.audition_sessions?.title??"Audition"});
+const applicantName=(row:ApplicantRow)=>row.people?.preferred_name||row.people?.full_name||row.applicant_email||"Applicant";
+
+async function DirectorRound({projectId,round,userId,selectedApplicant}:{projectId:string;round:"auditions"|"callbacks";userId:string;selectedApplicant?:string}){
+  const supabase=await createSupabaseServerClient();
+  const [{data:roles,error:roleError},{data:members},{data:permissions,error:permissionError}]=await Promise.all([
+    supabase.from("project_roles").select("id,name").eq("project_id",projectId).eq("role_group","cast").order("name"),
+    supabase.from("project_memberships").select("user_id,people(full_name,preferred_name)").eq("project_id",projectId),
+    supabase.from("audition_reviewer_permissions").select("user_id,reviewer_role,active").eq("project_id",projectId),
   ]);
-  if (!project || !allowed) notFound();
-  const loadPage = (from:number) => supabase.from("audition_submissions")
-    .select("id,applicant_email,audition_status,room_recommendation,people(full_name,preferred_name,email),audition_submission_slots(audition_slots(id,starts_at,audition_sessions(title,session_type)))")
-    .eq("project_id",projectId).is("cancelled_at",null).neq("status","cancelled").order("submitted_at").order("id").range(from,from+499);
-  const submissions: NonNullable<Awaited<ReturnType<typeof loadPage>>["data"]> = [];
-  for (let from=0; ; from+=500) {
-    const {data,error}=await loadPage(from);
-    if(error) return <div className="page"><h1>Audition Room</h1><p role="alert">The roster could not be loaded. Please refresh or contact production management.</p></div>;
-    submissions.push(...(data??[]));
+  const roster:ApplicantRow[]=[];
+  let failed=Boolean(roleError||permissionError);
+  for(let from=0;!failed;from+=500){
+    const {data,error}=await supabase.from("audition_submissions")
+      .select("id,person_id,applicant_email,audition_status,callback_status,callback_attendance,room_recommendation,people(full_name,preferred_name,email),audition_submission_slots(audition_slots(id,session_id,starts_at,audition_sessions(title,session_type))),callback:callback_invitations!callback_invitations_submission_id_fkey(status,audition_slots(id,session_id,starts_at,audition_sessions(title,session_type)))")
+      .eq("project_id",projectId).is("cancelled_at",null).neq("status","cancelled").order("id").range(from,from+499);
+    if(error){failed=true;break;}
+    roster.push(...(data??[]) as unknown as ApplicantRow[]);
     if((data?.length??0)<500)break;
   }
-  const readMap = new Map<string, string[]>();
-  for (const read of reads ?? []) readMap.set(String(read.submission_id), [...(readMap.get(String(read.submission_id)) ?? []), String(read.project_role_id)]);
-  const applicants = (submissions ?? []).map((row) => {
-    const person = row.people as unknown as { full_name?: string; preferred_name?: string; email?: string } | null;
-    return {
-      id: String(row.id),
-      name: person?.preferred_name || person?.full_name || text(row.applicant_email) || "Applicant",
-      email: person?.email || String(row.applicant_email ?? ""),
-      auditionStatus: String(row.audition_status),
-      recommendation: String(row.room_recommendation??""),
-      readRoleIds: readMap.get(String(row.id)) ?? [],
-      slots: rosterSlots(row as unknown as Parameters<typeof rosterSlots>[0])
-    };
-  });
+  const active=round==="callbacks"?roster.filter((row)=>row.callback?.status==="booked"):roster;
+  const names=new Map((members??[]).map((member)=>{
+    const person=member.people as unknown as {full_name:string;preferred_name:string}|null;
+    return [member.user_id,person?.preferred_name||person?.full_name||"Reviewer"];
+  }));
+  const readsByApplicant=new Map<string,string[]>();
+  const reviewsByApplicant=new Map<string,DirectorReview[]>();
+  for(let i=0;!failed&&i<active.length;i+=50){
+    const ids=active.slice(i,i+50).map((row)=>row.id);
+    const [reads,reviews]=await Promise.all([
+      supabase.from("audition_character_reads").select("submission_id,project_role_id").in("submission_id",ids),
+      supabase.from("audition_reviews").select("submission_id,reviewer_user_id,notes,recommendation,callback_notes,callback_recommendation").in("submission_id",ids).order("updated_at"),
+    ]);
+    if(reads.error||reviews.error){failed=true;break;}
+    for(const read of reads.data??[])readsByApplicant.set(read.submission_id,[...(readsByApplicant.get(read.submission_id)??[]),read.project_role_id]);
+    for(const review of (reviews.data??[]).filter((row)=>canPoolDirectorReview(row.reviewer_user_id,userId,permissions??[])))reviewsByApplicant.set(review.submission_id,[...(reviewsByApplicant.get(review.submission_id)??[]),{
+      reviewer:names.get(review.reviewer_user_id)??"Reviewer",own:review.reviewer_user_id===userId,notes:review.notes,recommendation:review.recommendation,
+      callbackNotes:review.callback_notes,callbackRecommendation:review.callback_recommendation,
+    }]);
+  }
+  if(failed)return <p className="setup-warning" role="alert">The roster or reviews could not be loaded. Refresh or contact production management.</p>;
+  if(!active.length)return <section className="panel"><p>{round==="callbacks"?"Confirmed applicants appear here when they book their callback.":"No active applicants yet."}</p></section>;
+  const applicants=active.map((row)=>({
+    id:row.id,name:applicantName(row),email:row.applicant_email||row.people?.email||"",
+    auditionStatus:round==="callbacks"?row.callback_attendance:row.audition_status,
+    recommendation:row.room_recommendation??"",readRoleIds:readsByApplicant.get(row.id)??[],
+    reviews:reviewsByApplicant.get(row.id)??[],
+    slots:round==="callbacks"?(row.callback?.audition_slots?[toSlot(row.callback.audition_slots)]:[]):row.audition_submission_slots.flatMap(({audition_slots:slot})=>
+      slot&&slot.audition_sessions?.session_type!=="callback"?[toSlot(slot)]:[]).sort((a,b)=>a.startsAt.localeCompare(b.startsAt)),
+  }));
+  return <AuditionRoomControl projectId={projectId} applicants={applicants} roles={roles??[]} round={round} selectedApplicant={selectedApplicant}/>;
+}
 
-  return <div className="page audition-control-page">
-    <div className="page-header"><div><p className="eyebrow">{project.title}</p><h1>Audition Room</h1><p className="muted">Live check-in, character reads, and reviewer decisions. Every change saves immediately.</p></div><div className="top-actions"><Link className="button" href={`/projects/${projectId}/communications#compose`}>Prepare audition emails</Link><Link className="button secondary" href={`/projects/${projectId}/auditions#review`}>Full applicant review</Link><Link className="button secondary" href={`/projects/${projectId}/overview`}>Project overview</Link></div></div>
-    <ProjectWorkspaceNav projectId={projectId} active="auditions"/>
-    <div className="form-actions"><Link className="button secondary" href={`/projects/${projectId}/auditions/callbacks`}>Callbacks & applicant messages</Link></div>
-    <AuditionRoomControl projectId={projectId} applicants={applicants} roles={(roles ?? []).map((role) => ({ id: String(role.id), name: String(role.name) }))}/>
+async function InvitationStep({projectId}:{projectId:string}){
+  const supabase=await createSupabaseServerClient();
+  const rows:Pick<ApplicantRow,"person_id"|"people"|"applicant_email"|"room_recommendation"|"callback_status">[]=[];
+  for(let from=0; ;from+=500){
+    const {data,error}=await supabase.from("audition_submissions").select("person_id,applicant_email,room_recommendation,callback_status,people(full_name,preferred_name)")
+      .eq("project_id",projectId).is("cancelled_at",null).neq("status","cancelled").order("id").range(from,from+499);
+    if(error)return <p className="setup-warning" role="alert">The invitation roster could not be loaded.</p>;
+    rows.push(...(data??[]) as unknown as typeof rows);
+    if((data?.length??0)<500)break;
+  }
+  const options=new Map<string,{personId:string;name:string;recommended:boolean}>();
+  for(const row of rows){
+    if(!row.person_id||["invited","declined"].includes(row.callback_status))continue;
+    const recommended=row.room_recommendation==="callback"||row.callback_status==="recommended";
+    options.set(row.person_id,{personId:row.person_id,name:applicantName(row as ApplicantRow),recommended:recommended||Boolean(options.get(row.person_id)?.recommended)});
+  }
+  return <div className="stacked-form">
+    <DirectorCallbackSetup projectId={projectId}/>
+    <DirectorCallbackPanel projectId={projectId}/>
+    <DirectorCallbackDraft projectId={projectId} applicants={[...options.values()].sort((a,b)=>a.name.localeCompare(b.name))}/>
+  </div>;
+}
+
+export default async function AuditionControlPage({params,searchParams}:{
+  params:Promise<{projectId:string}>;
+  searchParams?:Promise<{step?:string;applicant?:string;campaign?:string;success?:string;error?:string}>;
+}){
+  const user=await requireUser();
+  const {projectId}=await params;
+  const query=await searchParams;
+  const supabase=await createSupabaseServerClient();
+  const [{data:project},{data:allowed},{data:role}]=await Promise.all([
+    supabase.from("projects").select("id,title").eq("id",projectId).maybeSingle(),
+    supabase.rpc("can_manage_auditions",{target_project_id:projectId}),
+    supabase.rpc("get_user_role"),
+  ]);
+  if(!project||!allowed)notFound();
+  const step=directorStep(query?.step);
+  const index=directorSteps.findIndex((item)=>item.id===step);
+  const current=directorSteps[index]!;
+  const href=(id:string)=>`/projects/${projectId}/auditions/control?step=${id}`;
+  return <div className="page workspace-page audition-control-page">
+    <header className="page-header"><div><p className="eyebrow">{project.title}</p><h1>Director Workspace</h1>
+      <p className="muted">From the first audition through the final offer. Your work stays saved when you switch steps.</p></div>
+      <Link className="button secondary" href={`/projects/${projectId}/auditions`}>Applicant records &amp; settings</Link>
+    </header>
+    <nav aria-label="Director workflow" className="director-stepper"><ol>{directorSteps.map((item,i)=>
+      <li key={item.id}><Link href={href(item.id)} aria-current={item.id===step?"step":undefined}><span>{i+1}</span>{item.title}</Link></li>)}</ol></nav>
+    <div className="director-step-heading"><p className="eyebrow">Step {index+1} of {directorSteps.length}</p><h2>{current.title}</h2><p className="muted">{current.description}</p></div>
+    <FeedbackBanner error={query?.error} success={query?.success}/>
+    {step==="auditions"||step==="callbacks"?<DirectorRound key={step} projectId={projectId} round={step} userId={user.id} selectedApplicant={query?.applicant}/>:
+      step==="invitations"?<InvitationStep projectId={projectId}/>:
+      step==="offers"?<DirectorOffers projectId={projectId} title={project.title}/>:
+      <DirectorSendReview projectId={projectId} owner={role==="owner"} campaignId={query?.campaign}/>}
+    <footer className="form-actions director-step-footer">
+      {index>0?<Link className="button secondary" href={href(directorSteps[index-1]!.id)}>Back: {directorSteps[index-1]!.title}</Link>:null}
+      {index<directorSteps.length-1?<Link className="button" href={href(directorSteps[index+1]!.id)}>Next: {directorSteps[index+1]!.title}</Link>:null}
+    </footer>
   </div>;
 }
