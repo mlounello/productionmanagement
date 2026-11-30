@@ -1,5 +1,7 @@
 "use server";
 
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
+
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
@@ -75,6 +77,7 @@ export async function sendCastingOffersAction(formData: FormData): Promise<{ err
   const supabase = await createSupabaseServerClient();
   const {data:ownerRole}=await supabase.rpc("get_user_role");
   if(ownerRole!=="owner")return {error:"Only the Production Management owner can review and send casting offers."};
+  if (!await acceptsProjectOperations(parsed.data.projectId)) return {error:"Casting offer delivery is paused for this production."};
   const admin = createSupabaseAdminClient();
   let sent = 0, queued = 0; const problems: string[] = [];
   for (const id of [...new Set(parsed.data.ids)]) {

@@ -2539,6 +2539,9 @@ a.readiness-main:hover { color: var(--siena-green); }
 .setup-step-nav a:hover { background: #f4f8f6; color: var(--siena-green); }
 .setup-step-nav a.active { background: var(--siena-green); color: #fff; }
 .setup-step-actions { align-items: center; display: flex; justify-content: space-between; margin: 18px 0; }
+.closeout-steps { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.closeout-steps a { display: block; padding: 10px 14px; border-radius: 8px; }
+.closeout-steps a[aria-current="step"] { background: var(--siena-green); color: white; font-weight: 700; }
 .setup-group-grid { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
 .setup-group-card { background: #f7faf8; border: 1px solid var(--border); border-radius: 10px; display: grid; gap: 4px; padding: 14px; }
 .setup-group-card span { color: var(--muted); font-size: 12px; }

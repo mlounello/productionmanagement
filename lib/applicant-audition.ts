@@ -1,6 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
 
 const uuid = z.string().uuid();
 type ApplicantForm = { id: string; title: string; status: string; closes_at: string | null; allow_reschedule: boolean; allow_cancel: boolean; updated_at: string };
@@ -14,6 +15,6 @@ export async function getApplicantAudition(formToken: string, accessToken: strin
   if (!data) return null;
   const form = data.form as unknown as ApplicantForm;
   const active = data.status === "submitted" && data.audition_status === "registered" && !data.cancelled_at;
-  const open = form.status === "published" && (!form.closes_at || Date.parse(form.closes_at) > Date.now());
+  const open = form.status === "published" && (!form.closes_at || Date.parse(form.closes_at) > Date.now()) && await acceptsProjectOperations(data.project_id);
   return { ...data, form, active, open, answers: data.answers as Record<string, unknown> };
 }

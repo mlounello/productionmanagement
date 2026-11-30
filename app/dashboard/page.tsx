@@ -5,6 +5,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { loadOperationsDashboard, type OperationsProject } from "@/lib/operations-dashboard";
 import { filterOperationItems, operationCategories, operationDueWindows, type OperationCategory, type OperationDueWindow, type OperationItem } from "@/lib/operations-dashboard-model";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { operationalProjectStatuses } from "@/lib/project-lifecycle";
 
 export const dynamic = "force-dynamic";
 
@@ -44,7 +45,7 @@ export default async function OperationsDashboardPage({ searchParams }: { search
   const supabase = await createSupabaseServerClient();
   const [{ data: role }, { data: projectData, error: projectError }] = await Promise.all([
     supabase.rpc("get_user_role"),
-    supabase.from("projects").select("id, title, status, starts_on, ends_on").in("status", ["planning", "active", "paused"]).order("starts_on", { ascending: true, nullsFirst: false }).order("title")
+    supabase.from("projects").select("id, title, status, starts_on, ends_on").in("status", operationalProjectStatuses).eq("operations_suspended", false).order("starts_on", { ascending: true, nullsFirst: false }).order("title")
   ]);
   if (!role || role === "none") redirect("/my-profile");
 

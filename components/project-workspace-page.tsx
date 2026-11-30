@@ -53,6 +53,7 @@ import { fetchActiveDepartments, fetchActiveLocations, fetchActiveReferenceValue
 import { fetchTheatreBudgetContractSummaries, fetchTheatreBudgetGuestArtists, fetchTheatreBudgetProjectDepartments, fetchTheatreBudgetProjects, type TheatreBudgetGuestArtist } from "@/lib/theatre-budget";
 import type { ProjectWorkspaceKey } from "@/lib/project-routes";
 import { loadProjectReadiness } from "@/lib/project-readiness";
+import { isArchivedProduction, projectOperationsEnabled } from "@/lib/project-lifecycle";
 import { displayStatus } from "@/lib/status-display";
 import { THEATRE_BUDGET_SITE_URL } from "@/lib/config";
 
@@ -71,6 +72,7 @@ type Project = {
   title: string;
   project_type: string;
   status: string;
+  operations_suspended: boolean;
   starts_on: string | null;
   ends_on: string | null;
   poster_image_url: string;
@@ -419,13 +421,14 @@ export default async function ProjectWorkspacePage({
 }) {
   await requireUser();
   const supabase = await createSupabaseServerClient();
-  const [{ data: project }, { data: appRole }] = await Promise.all([
+  const [{ data: project }, { data: appRole }, { data: managesCloseout }] = await Promise.all([
     supabase
       .from("projects")
-      .select("id, title, project_type, status, starts_on, ends_on, poster_image_url")
+      .select("id, title, project_type, status, starts_on, ends_on, poster_image_url, operations_suspended")
       .eq("id", projectId)
       .maybeSingle(),
-    supabase.rpc("get_user_role")
+    supabase.rpc("get_user_role"),
+    workspace === "overview" ? supabase.rpc("has_project_role", { target_project_id: projectId, allowed_roles: ["project_manager", "producer"] }) : Promise.resolve({ data: false }),
   ]);
 
   if (!project) {
@@ -433,6 +436,8 @@ export default async function ProjectWorkspacePage({
   }
 
   const typedProject = project as Project;
+  const archived = isArchivedProduction(typedProject);
+  const operationsEnabled = projectOperationsEnabled(typedProject);
   const needsCalendar = ["calendar", "timeline", "run-of-show"].includes(workspace);
   const needsRoles = ["overview", "roles", "people", "integrations"].includes(workspace);
   const needsPeople = ["overview", "roles", "people"].includes(workspace);
@@ -508,8 +513,9 @@ export default async function ProjectWorkspacePage({
   );
   const { data: projectOptions } = await supabase
     .from("projects")
-    .select("id, title")
+    .select("id, title, status")
     .order("title", { ascending: true });
+  const switcherProjects = (projectOptions ?? []).filter((project) => project.id === typedProject.id || !isArchivedProduction(project));
   const reusableRoleProjects = (projectOptions ?? []).filter((project) => project.id !== typedProject.id);
   const projectPersonIds = Array.from(new Set(
     assignmentRows
@@ -650,8 +656,8 @@ export default async function ProjectWorkspacePage({
     (assignment) => budgetRequiredRoleIds.has(assignment.role_id)
       && !(budgetAccessByAssignmentId.get(assignment.id)?.length)
   );
-  const readiness=workspace==="overview"?await loadProjectReadiness(typedProject.id,[...new Set(roles.map((role)=>role.role_group))].sort(),assignmentRows.filter((assignment)=>assignment.is_guest_artist).length):null;
-  const overviewNotifications = workspace === "overview" ? await Promise.all([
+  const readiness=workspace==="overview"&&operationsEnabled?await loadProjectReadiness(typedProject.id,[...new Set(roles.map((role)=>role.role_group))].sort(),assignmentRows.filter((assignment)=>assignment.is_guest_artist).length):null;
+  const overviewNotifications = workspace === "overview" && operationsEnabled ? await Promise.all([
     supabase.from("project_publicity_submissions").select("id,status,updated_at,people(full_name)").eq("project_id", typedProject.id).eq("status", "person_approved").order("updated_at", { ascending: false }),
     supabase.from("role_acceptance_requests").select("id,status,submitted_at,people(full_name)").eq("project_id", typedProject.id).in("status", ["accepted", "declined"]).order("submitted_at", { ascending: false }).limit(8),
     supabase.from("audition_submissions").select("id,google_calendar_sync_error,people(full_name)").eq("project_id", typedProject.id).eq("google_calendar_sync_status", "failed")
@@ -795,7 +801,7 @@ export default async function ProjectWorkspacePage({
           </p>
         </div>
         <div className="top-actions">
-          <ProjectSwitcher currentProjectId={typedProject.id} workspace={workspace} projects={projectOptions ?? [{ id: typedProject.id, title: typedProject.title }]} />
+          <ProjectSwitcher currentProjectId={typedProject.id} workspace={workspace} projects={switcherProjects.length ? switcherProjects : [{ id: typedProject.id, title: typedProject.title }]} />
           <Link className="button secondary" href={`/projects/${typedProject.id}/setup`}>
             Project Setup
           </Link>
@@ -811,16 +817,18 @@ export default async function ProjectWorkspacePage({
           <Link className="button secondary" href="/projects">
             Projects
           </Link>
-          <form action={deleteProjectAction}>
+          {workspace === "overview" && (appRole === "owner" || managesCloseout) ? <Link className="button secondary" href={`/projects/${typedProject.id}/closeout`}>{archived ? "Reopen Production" : operationsEnabled ? "Close Production" : "Resume Operations"}</Link> : null}
+          {!archived && <form action={deleteProjectAction}>
             <input name="projectId" type="hidden" value={typedProject.id} />
             <button className="button danger" type="submit">
               Delete Project
             </button>
-          </form>
+          </form>}
         </div>
       </div>
 
       <FeedbackBanner error={query?.error} success={query?.success} floating />
+      {!operationsEnabled && <p className="setup-success" role="status">{archived ? "This production is in the archive. Its records are still available." : "This production is reopened, but live operations are paused."}{archived ? <> <Link href="/projects?view=archive">View the Production Archive</Link></> : null}</p>}
 
       <ProjectWorkspaceNav projectId={typedProject.id} active={workspace} />
 
@@ -844,8 +852,8 @@ export default async function ProjectWorkspacePage({
       </section>
 
       {workspace === "overview" ? (
-        <><ProjectReadinessChecklist readiness={readiness!} projectId={typedProject.id}/>
-        <section className="panel workspace-section">
+        <>{readiness && <ProjectReadinessChecklist readiness={readiness} projectId={typedProject.id}/>}
+        {operationsEnabled && <section className="panel workspace-section">
           <WorkspaceHeading context="Needs your attention" title="Project Notifications" description="Open a notice to review participant activity or resolve an integration issue." />
           <div className="notification-hub">
             <CastingOverviewNotice projectId={typedProject.id}/>
@@ -862,14 +870,14 @@ export default async function ProjectWorkspacePage({
             {!(overviewNotifications?.[0].data ?? []).length && !(overviewNotifications?.[2].data ?? []).length && !roleSyncFailures.length && !assignmentSyncFailures.length && !missingBudgetAccessAssignments.length ? <p className="setup-success">Publicity, calendar, integration, and budget checks are clear.</p> : null}
           </div>
           {(overviewNotifications?.[1].data ?? []).length ? <details className="notification-activity"><summary>Recent participant activity</summary><div className="compact-list">{(overviewNotifications?.[1].data ?? []).map((item) => { const person = item.people as unknown as { full_name?: string } | null; return <div className="compact-row" key={item.id}><div><strong>{person?.full_name ?? "Participant"}</strong><span>Role {item.status} · {item.submitted_at ? formatDate(item.submitted_at) : "recently"}</span></div><StatusBadge status={item.status}/></div>; })}</div></details> : null}
-        </section>
+        </section>}
         <section className="panel workspace-section">
           <div className="section-heading"><div><p className="eyebrow">Project At A Glance</p><h2>Choose your workspace</h2><p className="muted">Open a focused workspace above, or build reusable dashboard views from the modules you use most.</p></div><Link className="button" href={`/projects/${typedProject.id}/dashboards`}>Build a dashboard</Link></div>
           <div className="workspace-summary">
             <div><span>{availableAssignmentRoles.length}</span><p>Vacant Roles</p></div>
             <div><span>{runRows.length}</span><p>Run Items</p></div>
-            <div><span>{roleSyncFailures.length + assignmentSyncFailures.length}</span><p>Sync Warnings</p></div>
-            <div><span>{missingBudgetAccessAssignments.length}</span><p>Budget Access Needed</p></div>
+            {operationsEnabled && <><div><span>{roleSyncFailures.length + assignmentSyncFailures.length}</span><p>Sync Warnings</p></div>
+            <div><span>{missingBudgetAccessAssignments.length}</span><p>Budget Access Needed</p></div></>}
           </div>
         </section>
         <section className="panel workspace-section">

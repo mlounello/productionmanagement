@@ -4,13 +4,17 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sanitizeRichText } from "@/lib/rich-text";
 import { hasProjectSchedule, ProjectScheduleDisplay, type ProjectSchedule } from "@/components/project-schedule-display";
 import { ConflictResponseEditor } from "@/components/conflict-response-editor";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
+import { productionNotTakingResponses } from "@/lib/project-lifecycle";
 import type { ConflictCalendarSnapshot, ConflictWindowSnapshot } from "@/lib/rehearsal-conflicts";
 
 export const dynamic="force-dynamic";
 type Section={key:string;title:string;body:string;acknowledgement:string;requires_response:boolean};
 export default async function RoleAcceptancePage({params,searchParams}:{params:Promise<{token:string}>;searchParams?:Promise<{error?:string;submitted?:string;warning?:string}>}){
   const {token}=await params;const query=await searchParams;const admin=createSupabaseAdminClient();const {data:req}=await admin.from("role_acceptance_requests").select("*,people(full_name,preferred_name,email,pronouns),projects(title),role_assignments(project_roles(name,role_group))").eq("public_token",token).maybeSingle();if(!req)notFound();
-  if(req.status==="sent")await admin.from("role_acceptance_requests").update({status:"opened",opened_at:new Date().toISOString()}).eq("id",req.id);
+  const terminal = ["accepted","declined"].includes(req.status);
+  if(!terminal && !await acceptsProjectOperations(req.project_id)) return <div className="page public-form-page"><section className="panel"><h1>Role acceptance is closed</h1><p>{productionNotTakingResponses}</p></section></div>;
+  if(req.status==="sent")await admin.from("role_acceptance_requests").update({status:"opened",opened_at:new Date().toISOString()}).eq("id",req.id).eq("status","sent");
   const snapshot=req.template_snapshot as {name:string;type:string;version:number;introduction:string;sections:Section[];credit_options:string[];project_title:string;role_name:string;role_description?:string;schedule?:ProjectSchedule;conflict_windows?:ConflictWindowSnapshot[];conflict_calendar?:ConflictCalendarSnapshot};const person=req.people as unknown as {full_name:string;preferred_name:string;email:string;pronouns:string}|null;
   if(query?.submitted==="true"||["accepted","declined"].includes(req.status))return <div className="page public-form-page"><section className="panel"><p className="eyebrow">{snapshot.project_title}</p><h1>{req.status==="declined"?"Response recorded":"Role accepted"}</h1><p>{req.status==="declined"?"The production manager has been notified of your decision.":"Thank you. Production onboarding has begun. Watch for your Propared welcome message and instructions for completing your public profile, headshot, and show biography."}</p>{query?.warning?<p className="setup-warning">Your acceptance was saved. Staff will resolve this onboarding item: {query.warning}</p>:null}</section></div>;
   const requiredSections=snapshot.sections.filter((section)=>section.requires_response);

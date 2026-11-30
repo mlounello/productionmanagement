@@ -6,6 +6,7 @@ import { z } from "zod";
 import { requireUser } from "@/lib/auth";
 import { communicationTypes, communicationTypeLabel, communicationVariables, renderCommunication, selectCommunicationCandidates, type AudienceSelection, type CommunicationCandidate } from "@/lib/communications";
 import { sendHtmlEmail, sendHtmlEmailBatch } from "@/lib/outbound-email";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
 import { createHash } from "node:crypto";
 import { sanitizeRichText, stripRichTextToPlain } from "@/lib/rich-text";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
@@ -163,7 +164,7 @@ export async function sendCommunicationTestAction(formData: FormData) {
   const previewBody=isCallback ? recipient.body.replace(/https?:\/\/[^\s"'<>]+\/callbacks\/[0-9a-f-]+/gi,"#callback-link-removed-from-test") : recipient.body;
   const body = `<div><strong>TEST ONLY</strong> — This preview was sent only to ${testEmail}.${isCallback?" The private callback link has been removed.":""}</div>${previewBody}`;
   try {
-    const provider = await sendHtmlEmail({ to: testEmail, subject, html: body });
+    const provider = await sendHtmlEmail({ to: testEmail, subject, html: body }, { projectId });
     await supabase.from("email_messages").insert({ project_id: projectId, campaign_id: campaignId, message_type: "communication_test", to_email: testEmail, subject, body, status: "sent", provider_message_id: provider.id, sent_at: new Date().toISOString(), created_by: user.id });
   } catch (error) {
     await supabase.from("email_messages").insert({ project_id: projectId, campaign_id: campaignId, message_type: "communication_test", to_email: testEmail, subject, body, status: "failed", created_by: user.id });
@@ -183,6 +184,7 @@ export async function sendCommunicationCampaignAction(formData: FormData) {
   const supabase = await createSupabaseServerClient();
   const { data: campaign } = await supabase.from("communication_campaigns").select("id, message_type, status").eq("id", campaignId).eq("project_id", projectId).maybeSingle();
   if (!campaign || !["draft", "partial", "sending"].includes(campaign.status)) redirect(back( "error", "This campaign is not available to send.", campaignId));
+  if (!await acceptsProjectOperations(projectId)) redirect(back("error","Email is paused for this production.",campaignId));
   if(campaign.message_type==="audition_callback"){
     const {data:role}=await supabase.rpc("get_user_role");
     if(role!=="owner")redirect(back("error","Only the Production Management owner can send callback invitations.",campaignId));
@@ -222,7 +224,7 @@ export async function sendCommunicationCampaignAction(formData: FormData) {
     try {
       const stableIds = prepared.map(({ recipient }) => recipient.id).sort().join(",");
       const key = `pm-campaign-${campaignId}-${createHash("sha256").update(stableIds).digest("hex").slice(0, 32)}`;
-      const providers = await sendHtmlEmailBatch(prepared.map(({ recipient }) => ({ to: recipient.to_email, subject: recipient.subject, html: recipient.body })), { idempotencyKey: key });
+      const providers = await sendHtmlEmailBatch(prepared.map(({ recipient }) => ({ to: recipient.to_email, subject: recipient.subject, html: recipient.body })), { idempotencyKey: key, projectId });
       await Promise.all(prepared.map(async ({ recipient, message }, index) => {
         const provider = providers[index];
         const now = new Date().toISOString();

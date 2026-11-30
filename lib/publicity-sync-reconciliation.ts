@@ -14,7 +14,9 @@ export async function runPublicitySyncReconciliation(limit = 100): Promise<Publi
   const admin = createSupabaseAdminClient();
   const { data, error } = await admin
     .from("project_publicity_submissions")
-    .select("id, playbill_submission_status")
+    .select("id, playbill_submission_status, projects!inner(status,operations_suspended)")
+    .not("projects.status", "in", "(completed,archived)")
+    .eq("projects.operations_suspended", false)
     .in("status", ["person_approved", "approved"])
     .in("playbill_sync_status", ["not_ready", "pending", "failed", "disabled"])
     .eq("bio_required", true)

@@ -54,7 +54,9 @@ export async function runAutomaticPublicityReminders(now = new Date()): Promise<
   const scheduledFor = now.toISOString().slice(0, 10);
   const { data: settingsRows, error: settingsError } = await admin
     .from("project_publicity_settings")
-    .select("project_id,bio_due_on,headshot_due_on,reminders_enabled,reminder_automation_enabled,reminder_cadence_days,reminder_send_last_day")
+    .select("project_id,bio_due_on,headshot_due_on,reminders_enabled,reminder_automation_enabled,reminder_cadence_days,reminder_send_last_day,projects!inner(status,operations_suspended)")
+    .not("projects.status", "in", "(completed,archived)")
+    .eq("projects.operations_suspended", false)
     .eq("reminders_enabled", true)
     .eq("reminder_automation_enabled", true);
   if (settingsError) throw new Error(`Could not load publicity reminder settings: ${settingsError.message}`);

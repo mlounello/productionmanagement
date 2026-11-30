@@ -9,6 +9,7 @@ import { SITE_URL } from "@/lib/config";
 import { publicitySyncFailureStatus, syncApprovedPublicityToPlaybill } from "@/lib/publicity-sync";
 import { sanitizeRichText, stripRichTextToPlain } from "@/lib/rich-text";
 import { notifyProjectManagers } from "@/lib/project-admin-notifications";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
 
 const profileSchema = z.object({
   personId: z.string().uuid(),
@@ -88,6 +89,7 @@ export async function updateMyPublicityProfileAction(formData: FormData) {
   const syncWarnings: string[] = [];
   let syncedCopies = 0;
   for (const copy of inheritedCopies ?? []) {
+    if (!await acceptsProjectOperations(copy.project_id)) continue;
     try {
       await syncApprovedPublicityToPlaybill(String(copy.id));
       syncedCopies += 1;
@@ -139,6 +141,7 @@ export async function approveMyPublicitySubmissionAction(formData: FormData) {
 
   const { data: person } = await supabase.from("people").select("id").eq("id", submission.person_id).eq("auth_user_id", user.id).maybeSingle();
   if (!person) redirect("/my-profile?error=That%20submission%20does%20not%20belong%20to%20you.");
+  if (!await acceptsProjectOperations(submission.project_id)) redirect("/my-profile?error=Publicity%20is%20closed%20for%20this%20production.");
   if (!['draft', 'awaiting_person_approval', 'changes_requested'].includes(String(submission.status))) {
     redirect("/my-profile?error=This%20production%20copy%20is%20not%20awaiting%20your%20approval.");
   }
@@ -208,6 +211,7 @@ export async function updateMyProjectPublicityBioAction(formData: FormData) {
     .eq("id", submissionId)
     .maybeSingle();
   if (readError || !before) redirect(`/my-profile?error=${encodeURIComponent(readError?.message ?? "Production publicity record not found.")}`);
+  if (!await acceptsProjectOperations(before.project_id)) redirect("/my-profile?error=Publicity%20is%20closed%20for%20this%20production.");
   if (before.playbill_submission_status === "locked") redirect("/my-profile?error=This%20Playbill%20submission%20is%20locked.");
   const { data: publicitySettings } = await supabase.from("project_publicity_settings")
     .select("bio_character_limit").eq("project_id", before.project_id).maybeSingle();
@@ -254,6 +258,7 @@ export async function setMyProjectBioRequiredAction(formData: FormData) {
   if (submission.playbill_submission_status === "locked") {
     redirect("/my-profile?error=This%20final%20Playbill%20record%20is%20locked.");
   }
+  if (!await acceptsProjectOperations(submission.project_id)) redirect("/my-profile?error=Publicity%20is%20closed%20for%20this%20production.");
   const { error } = await supabase.rpc("set_my_project_publicity_requirement", {
     target_submission_id: submissionId,
     new_bio_required: bioRequired

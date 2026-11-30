@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { SITE_URL } from "@/lib/config";
 import { sendHtmlEmail, renderTemplate } from "@/lib/outbound-email";
+import { projectOperationsEnabled } from "@/lib/project-lifecycle";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { activeEmailTemplate } from "@/lib/email-template-catalog";
 import { formatPublicityReminderEmail } from "@/lib/publicity-reminder-email";
@@ -104,12 +105,13 @@ export async function sendPublicityReminder(
   const admin = createSupabaseAdminClient();
   const [{ data: person }, { data: project }, { data: submission }, { data: settings }, { data: playbillLink }] = await Promise.all([
     admin.from("people").select("id, full_name, preferred_name, email, publicity_bio, publicity_headshot_url").eq("id", personId).maybeSingle(),
-    admin.from("projects").select("id, title").eq("id", projectId).maybeSingle(),
+    admin.from("projects").select("id, title, status, operations_suspended").eq("id", projectId).maybeSingle(),
     admin.from("project_publicity_submissions").select("id, bio, headshot_url, status, playbill_submission_status, reminder_count, bio_required").eq("project_id", projectId).eq("person_id", personId).maybeSingle(),
     admin.from("project_publicity_settings").select("bio_due_on, headshot_due_on, reminders_enabled, bio_character_limit").eq("project_id", projectId).maybeSingle(),
     admin.from("external_links").select("external_id").eq("local_entity_type", "project").eq("local_entity_id", projectId).eq("external_app", "playbill").eq("external_schema", "app_playbill").eq("external_table", "shows").maybeSingle()
   ]);
   if (!person || !project || !submission) throw new Error("The publicity reminder record could not be found.");
+  if (!projectOperationsEnabled(project)) throw new Error("Publicity emails are paused for this production.");
   if (settings && !settings.reminders_enabled && options.mode !== "approval_request") throw new Error("Publicity reminders are disabled for this project.");
   if (submission.bio_required === false) throw new Error("This person is marked bio not required and cannot receive publicity reminders.");
   if (submission.playbill_submission_status === "locked") throw new Error("This submission is locked in Playbill.");
@@ -156,7 +158,7 @@ export async function sendPublicityReminder(
   try {
     delivery = await sendHtmlEmail(
       { to: email, subject, html },
-      options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : {}
+      { projectId, idempotencyKey: options.idempotencyKey }
     );
   }
   catch (error) {

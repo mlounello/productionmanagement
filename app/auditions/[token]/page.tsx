@@ -15,6 +15,8 @@ import { ConflictResponseEditor } from "@/components/conflict-response-editor";
 import type { ConflictCalendarSnapshot, ConflictWindowSnapshot, ConflictWindowAnswer, OneOffConflict } from "@/lib/rehearsal-conflicts";
 import { getApplicantAudition } from "@/lib/applicant-audition";
 import { auditionConfirmationPath } from "@/lib/audition-confirmation-model";
+import { productionNotTakingResponses } from "@/lib/project-lifecycle";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
 
 export const dynamic = "force-dynamic";
 export const metadata = { referrer: "no-referrer" as const };
@@ -56,6 +58,7 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
       : await supabase.rpc("get_public_audition_form", { form_token: token });
   if (error || !data) notFound();
   const payload = data as { form: { id: string; title: string; description: string }; project: { id:string; title: string }; schedule?: ProjectSchedule; sections: Section[]; fields: Field[]; roles: Role[]; slots: Slot[]; sessions: Session[] };
+  if (!preview && !await acceptsProjectOperations(payload.project.id)) return <div className="page public-form-page"><section className="panel"><h1>Audition registration is closed</h1><p>{productionNotTakingResponses}</p></section></div>;
   const admin=createSupabaseAdminClient();
   const roleFields = payload.fields.filter((field) => field.field_type === "role_selector");
   const listedRoleIds = new Set(payload.roles.map((role) => role.id));

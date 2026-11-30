@@ -1,12 +1,14 @@
 import { notFound } from "next/navigation";
 import { respondToCallbackAction } from "@/app/callbacks/[token]/actions";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
+import { productionNotTakingResponses } from "@/lib/project-lifecycle";
 
 export const dynamic = "force-dynamic";
 
 type Payload = {
   invitation: { status: string; slot_id: string | null };
-  project: { title: string };
+  project: { id: string; title: string };
   applicant: { name: string; email: string };
   sessions: Array<{ id: string; title: string; location: string; instructions: string }>;
   slots: Array<{ id: string; session_id: string; starts_at: string; ends_at: string | null; capacity: number; booked: number }>;
@@ -22,6 +24,7 @@ export default async function CallbackResponsePage({ params, searchParams }: { p
   const { data } = await supabase.rpc("get_public_callback_invitation", { invitation_token: token });
   if (!data) notFound();
   const payload = data as Payload;
+  if (!await acceptsProjectOperations(payload.project.id)) return <div className="page callback-public-page"><section className="panel"><h1>Callback booking is closed</h1><p>{productionNotTakingResponses}</p></section></div>;
   const sessions = new Map(payload.sessions.map((session) => [session.id, session]));
   const available = payload.slots.filter((slot) => Number(slot.booked) < Number(slot.capacity) || slot.id === payload.invitation.slot_id);
   const current = payload.slots.find((slot) => slot.id === payload.invitation.slot_id);

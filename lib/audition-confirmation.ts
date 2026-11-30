@@ -4,6 +4,7 @@ import { DISABLE_OUTBOUND_EMAIL, SITE_URL } from "@/lib/config";
 import { deliverQueuedEmails, queueHtmlEmail } from "@/lib/outbound-email-queue";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { auditionConfirmationEmail, auditionConfirmationPath, type AuditionBooking } from "@/lib/audition-confirmation-model";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
 
 export function scheduleAuditionConfirmation(submissionId: string) {
   if (DISABLE_OUTBOUND_EMAIL) return;
@@ -26,7 +27,7 @@ async function sendAuditionConfirmation(submissionId: string) {
     .eq("id", submissionId).eq("confirmation_requested", true).eq("google_calendar_sync_status", "synced")
     .eq("status", "submitted").is("cancelled_at", null).maybeSingle();
   if (error) throw error;
-  if (!submission?.applicant_email) return;
+  if (!submission?.applicant_email || !await acceptsProjectOperations(submission.project_id)) return;
   const slots = submission.audition_submission_slots as unknown as Array<{ audition_slots: { google_calendar_event_id: string | null; google_calendar_sync_status: string } | null }>;
   if (!slots.length || slots.some(({ audition_slots: slot }) => !slot?.google_calendar_event_id || slot.google_calendar_sync_status !== "synced")) return;
 

@@ -2,6 +2,7 @@ import "server-only";
 
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { deliverQueuedEmails, queueHtmlEmail } from "@/lib/outbound-email-queue";
+import { projectOperationsEnabled } from "@/lib/project-lifecycle";
 
 function escapeHtml(value: string) {
   return value.replace(/[&<>"']/g, (character) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" })[character] ?? character);
@@ -10,9 +11,10 @@ function escapeHtml(value: string) {
 export async function notifyProjectManagers(input: { projectId: string; personId?: string; offerId?: string; eventType?: string; subject: string; heading: string; message: string; actionLabel: string; actionPath: string; idempotencyKey: string }) {
   const admin = createSupabaseAdminClient();
   const [{ data: project }, { data: configured }] = await Promise.all([
-    admin.from("projects").select("title").eq("id", input.projectId).maybeSingle(),
+    admin.from("projects").select("title,status,operations_suspended").eq("id", input.projectId).maybeSingle(),
     admin.from("project_notification_recipients").select("email").eq("project_id", input.projectId).eq("enabled", true)
   ]);
+  if (!projectOperationsEnabled(project)) return { notificationId: null };
   const emails = [...new Set((configured?.length ? configured.map((row) => row.email) : [process.env.PM_ADMIN_NOTIFICATION_EMAIL || "mlounello@siena.edu"]).map((email) => String(email).trim().toLowerCase()).filter((email) => email.includes("@")))];
   const inserted = await admin.from("project_notifications").upsert({ project_id: input.projectId, person_id: input.personId ?? null, offer_id: input.offerId ?? null, event_type: input.eventType ?? "needs_review", title: input.heading, message: input.message, action_path: input.actionPath, dedupe_key: input.idempotencyKey }, { onConflict: "dedupe_key", ignoreDuplicates: true }).select("id").maybeSingle();
   if (inserted.error) throw new Error("The administrator notification could not be saved.");

@@ -3,6 +3,7 @@ import { ENABLE_PLAYBILL_WRITES } from "@/lib/config";
 import { publicitySyncBlockReason, publicityWritesDisabledReason, type PlaybillPublicityWriteState } from "@/lib/publicity-sync-policy";
 import { stripRichTextToPlain } from "@/lib/rich-text";
 import { syncAssignmentToPlaybillAsSystem } from "@/lib/playbill-sync";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
 
 export class PublicitySyncError extends Error {
   readonly syncStatus: "disabled" | "failed";
@@ -29,6 +30,7 @@ export async function syncApprovedPublicityToPlaybill(submissionId: string) {
     const { data: submission, error: submissionError } = await supabase.from("project_publicity_submissions")
       .select("project_id, person_id, bio, bio_required").eq("id", submissionId).maybeSingle();
     if (submissionError || !submission) throw new Error(submissionError?.message ?? "Publicity submission not found.");
+    if (!await acceptsProjectOperations(submission.project_id)) throw new PublicitySyncError("Playbill publicity sync is paused for this production.", "disabled");
     if (submission.bio_required === false) throw new PublicitySyncError("This person is marked bio not required for this project.", "disabled");
     const visibleBio = stripRichTextToPlain(String(submission.bio ?? ""));
     if (!visibleBio) throw new PublicitySyncError("A saved show-specific bio is required before it can be sent to Playbill.");

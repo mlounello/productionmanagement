@@ -26,13 +26,13 @@ function assertOutboundEnabled() {
 // Siena Gmail is the single application email provider. Every workflow enters
 // the durable queue before Gmail is contacted, so there is no hidden Resend
 // fallback and every accepted message can be found in the Siena Sent folder.
-export async function sendHtmlEmail(input: HtmlEmailInput, options: { idempotencyKey?: string } = {}) {
+export async function sendHtmlEmail(input: HtmlEmailInput, options: { idempotencyKey?: string; projectId?: string } = {}) {
   assertOutboundEnabled();
   const { queueAndDeliverHtmlEmail } = await import("./outbound-email-queue");
-  return queueAndDeliverHtmlEmail(input, { idempotencyKey: options.idempotencyKey ?? `pm-email-${crypto.randomUUID()}` });
+  return queueAndDeliverHtmlEmail(input, { projectId: options.projectId, idempotencyKey: options.idempotencyKey ?? `pm-email-${crypto.randomUUID()}` });
 }
 
-export async function sendHtmlEmailBatch(inputs: HtmlEmailInput[], options: { idempotencyKey?: string } = {}) {
+export async function sendHtmlEmailBatch(inputs: HtmlEmailInput[], options: { idempotencyKey?: string; projectId?: string } = {}) {
   if (!inputs.length) return [];
   if (inputs.length > 100) throw new Error("Email batches cannot contain more than 100 recipients.");
   assertOutboundEnabled();
@@ -40,7 +40,7 @@ export async function sendHtmlEmailBatch(inputs: HtmlEmailInput[], options: { id
   const root = options.idempotencyKey ?? `pm-batch-${crypto.randomUUID()}`;
   const jobs = [];
   for (let index = 0; index < inputs.length; index += 1) {
-    jobs.push(await queueHtmlEmail(inputs[index], { idempotencyKey: `${root}:${index}` }));
+    jobs.push(await queueHtmlEmail(inputs[index], { projectId: options.projectId, idempotencyKey: `${root}:${index}` }));
   }
   const results: Array<{ id: string; jobId: string; status: string }> = [];
   const problems: string[] = [];

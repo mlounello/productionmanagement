@@ -108,7 +108,7 @@ export async function sendRoleGroupWelcomeTestAction(formData: FormData) {
   });
   const html = `<div style="margin:0;padding:12px;background:#fff3cd;border-bottom:1px solid #e6cc75;font-family:Arial,Helvetica,sans-serif"><strong>Test email:</strong> This preview was sent only to ${toEmail}. It did not contact the Google Group or mark a welcome email as delivered.</div>${preview}`;
   try {
-    const provider = await sendHtmlEmail({ to: toEmail, subject, html });
+    const provider = await sendHtmlEmail({ to: toEmail, subject, html }, { projectId });
     await supabase.from("google_group_action_log").insert({ project_id: projectId, role_group: roleGroupSlug, actor_user_id: user.id, email_address: toEmail, active_google_group_email: settings.active_google_group_email, action_type: "welcome_email_test_sent", status: "success", provider_response: { id: provider.id } });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Test email failed.";

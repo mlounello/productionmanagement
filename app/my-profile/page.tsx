@@ -6,6 +6,7 @@ import { ProfileHeadshotUploader } from "@/components/profile-headshot-uploader"
 import { PublicityBioField, PublicityBioPreview } from "@/components/publicity-bio-field";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { FormDraftPreserver } from "@/components/form-draft-preserver";
+import { projectOperationsEnabled } from "@/lib/project-lifecycle";
 import {
   approveMyPublicitySubmissionAction,
   connectMyProfileAction,
@@ -66,6 +67,9 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
     admin.from("project_availability_viewers").select("project_id,active,projects(id,title)").eq("person_id", typedProfile.id).eq("active", true)
   ]);
   const submissionRows = (submissions ?? []) as unknown as Submission[];
+  const projectIds = [...new Set(submissionRows.map((submission) => submission.project_id))];
+  const { data: publicityProjects } = projectIds.length ? await admin.from("projects").select("id,status,operations_suspended").in("id", projectIds) : { data: [] };
+  const livePublicityProjects = new Set((publicityProjects ?? []).filter(projectOperationsEnabled).map((project) => project.id));
   const assignmentRows = (assignments ?? []) as unknown as Assignment[];
   const accomplishmentRows = (accomplishments ?? []) as unknown as Accomplishment[];
   const noteRows = (notes ?? []) as unknown as VisibleNote[];
@@ -157,11 +161,16 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
         </div><p className="muted">Only notes explicitly marked client-visible appear here. Management-only notes are never sent to this page.</p></section>
       </div>
 
-      <section className="panel workspace-section"><p className="eyebrow">Production Publicity</p><h2>Your show-specific bios</h2><p className="muted">Each production has its own bio. You can edit it until Playbill locks the final program copy.</p><div className="compact-list">
+      <section className="panel workspace-section"><p className="eyebrow">Production Publicity</p><h2>Your show-specific bios</h2><p className="muted">Each production has its own bio. You can edit it until the production closes or Playbill locks the final program copy.</p><div className="compact-list">
         {submissionRows.length ? submissionRows.map((submission) => {
           const settings = settingsByProject.get(submission.project_id);
           const locked = submission.playbill_submission_status === "locked";
           const previewRole = rolesByProject.get(submission.project_id)?.join(", ") || "Production role";
+          if (!livePublicityProjects.has(submission.project_id)) return <article className="panel" key={submission.id}>
+            <div className="section-heading"><strong>{submission.projects?.title ?? "Production"}</strong><StatusBadge status="locked" label="Historical copy"/></div>
+            {submission.bio_required && submission.bio ? <PublicityBioPreview bio={submission.bio} name={submission.credited_name} role={previewRole}/> : <p className="muted">No show bio on file.</p>}
+            {submission.headshot_url && <p><a href={submission.headshot_url} target="_blank" rel="noreferrer">Review production headshot</a></p>}
+          </article>;
           return <article className="panel" key={submission.id}>
             <div className="section-heading"><div><strong>{submission.projects?.title ?? "Production"}</strong><div className="badge-row">{submission.bio_required ? <><StatusBadge status={submission.status} label={`Your approval: ${formatStatus(submission.status)}`} /><StatusBadge status={submission.playbill_submission_status} context="playbill" label={`Playbill: ${formatStatus(submission.playbill_submission_status)}`} /></> : <StatusBadge status="not_required" label="Bio not required" />}</div></div>{submission.bio_required ? <StatusBadge status={locked ? "locked" : "draft"} context="playbill" label={locked ? "Final & locked" : "Editable show copy"} /> : null}</div>
             {!submission.bio_required ? <><p className="muted">No bio is required for this production. You will not receive its publicity reminders.</p>{!locked ? <form action={setMyProjectBioRequiredAction}><input type="hidden" name="submissionId" value={submission.id}/><input type="hidden" name="bioRequired" value="true"/><button type="submit" className="button secondary">I need a bio for this production</button></form> : null}</> : <>

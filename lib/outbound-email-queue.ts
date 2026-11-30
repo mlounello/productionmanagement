@@ -4,6 +4,8 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { connectedGmailAccessToken } from "@/lib/gmail-connection";
 import { buildGmailMessage } from "@/lib/gmail-security";
 import { brandProductionManagementEmail } from "@/lib/email-branding";
+import { projectEmailCanSend } from "@/lib/project-lifecycle";
+import { loadProjectLifecycle } from "@/lib/project-lifecycle-server";
 
 export type QueuedEmail = { id: string; status: string; provider_message_id: string | null; last_error: string | null };
 export class GmailQueueError extends Error {
@@ -58,6 +60,12 @@ export async function deliverQueuedEmails(options: { jobId?: string; limit?: num
     let requestStarted = false;
     try {
       const accessToken = await connectedGmailAccessToken();
+      if (job.project_id && !projectEmailCanSend(await loadProjectLifecycle(job.project_id), job.created_at)) {
+        const message = "Production closed before delivery.";
+        await saveResult(job.id, { status: "cancelled", last_error: message });
+        results.push({ id: job.id, status: "cancelled", provider_message_id: null, last_error: message });
+        continue;
+      }
       const raw = buildGmailMessage({ to: job.to_email, subject: job.subject, html: job.html_body, messageId: `pm-${job.id}@mlounello.com` });
       requestStarted = true;
       const response = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }, body: JSON.stringify({ raw }), signal: AbortSignal.timeout(25_000) });

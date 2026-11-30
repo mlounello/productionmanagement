@@ -1,6 +1,7 @@
 import { ENABLE_GOOGLE_GROUP_MEMBERSHIP_CHECK } from "@/lib/config";
 import { checkGoogleGroupMembership } from "@/lib/google-group-membership";
 import { renderTemplate, sendHtmlEmail } from "@/lib/outbound-email";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { createProfileAccessUrl } from "@/lib/profile-access-links";
 import {
@@ -73,7 +74,7 @@ async function sendWelcome(supabase: Client, context: Context, settings: Record<
   });
   const { data: message } = await supabase.from("email_messages").insert({ project_id: context.projectId, person_id: context.personId, template_id: template.id, message_type: "role_group_welcome", to_email: context.personEmail, subject, body: html, status: "queued", created_by: actorUserId }).select("id").single();
   try {
-    const provider = await sendHtmlEmail({ to: context.personEmail, subject, html });
+    const provider = await sendHtmlEmail({ to: context.personEmail, subject, html }, { projectId: context.projectId });
     if (message?.id) await supabase.from("email_messages").update({ status: "sent", provider_message_id: provider.id, sent_at: new Date().toISOString() }).eq("id", message.id);
     if (delivered) await supabase.from("google_group_welcome_deliveries").update({ resent_count: Number(delivered.resent_count) + 1, last_resent_at: new Date().toISOString(), provider_message_id: provider.id, email_message_id: message?.id ?? null }).eq("id", delivered.id);
     else await supabase.from("google_group_welcome_deliveries").insert({ project_id: context.projectId, role_group: context.roleGroup, person_id: context.personId, role_assignment_id: context.assignmentId, template_id: template.id, email_message_id: message?.id ?? null, to_email: context.personEmail, provider_message_id: provider.id });
@@ -111,6 +112,7 @@ export async function checkAssignmentGoogleMembership(projectId: string, assignm
 }
 
 export async function syncAssignmentGoogleAutomation(projectId: string, assignmentId: string, actorUserId: string | null = null) {
+  if (!await acceptsProjectOperations(projectId)) return { warnings: [] as string[], membershipStatus: "skipped", welcomeStatus: "skipped", assignmentSkipped: true };
   const membership = await checkAssignmentGoogleMembership(projectId, assignmentId, actorUserId);
   if (membership.skipped) return { warnings: [] as string[], membershipStatus: membership.status, welcomeStatus: "skipped", assignmentSkipped: true };
   const supabase = await createSupabaseServerClient(); const context = await assignmentContext(supabase, projectId, assignmentId);

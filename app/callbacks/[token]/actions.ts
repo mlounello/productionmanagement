@@ -5,6 +5,8 @@ import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { syncAuditionCalendarSlots } from "@/lib/audition-calendar-sync";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
+import { productionNotTakingResponses } from "@/lib/project-lifecycle";
 
 const uuid = z.string().uuid();
 
@@ -14,6 +16,7 @@ export async function respondToCallbackAction(formData: FormData) {
   const selected = String(formData.get("slotId") ?? "");
   const admin = createSupabaseAdminClient();
   const { data: before } = await admin.from("callback_invitations").select("submission_id,project_id,slot_id").eq("public_token", token).maybeSingle();
+  if (before && !await acceptsProjectOperations(before.project_id)) redirect(`/callbacks/${token}?error=${encodeURIComponent(productionNotTakingResponses)}`);
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.rpc("respond_to_callback_invitation", {
     invitation_token: token,
