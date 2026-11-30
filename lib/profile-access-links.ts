@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { SITE_URL } from "@/lib/config";
 import { sendHtmlEmail, renderTemplate } from "@/lib/outbound-email";
 import { projectOperationsEnabled } from "@/lib/project-lifecycle";
+import { checkPlaybillBio, hasPlaybillApproval } from "@/lib/playbill-bio-reconciliation";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { activeEmailTemplate } from "@/lib/email-template-catalog";
 import { formatPublicityReminderEmail } from "@/lib/publicity-reminder-email";
@@ -103,17 +104,28 @@ export async function sendPublicityReminder(
   options: { mode?: "manual" | "automatic" | "approval_request"; idempotencyKey?: string } = {}
 ) {
   const admin = createSupabaseAdminClient();
-  const [{ data: person }, { data: project }, { data: submission }, { data: settings }, { data: playbillLink }] = await Promise.all([
+  const [{ data: person }, { data: project }, { data: initialSubmission }, { data: settings }, { data: playbillLink }] = await Promise.all([
     admin.from("people").select("id, full_name, preferred_name, email, publicity_bio, publicity_headshot_url").eq("id", personId).maybeSingle(),
     admin.from("projects").select("id, title, status, operations_suspended").eq("id", projectId).maybeSingle(),
     admin.from("project_publicity_submissions").select("id, bio, headshot_url, status, playbill_submission_status, reminder_count, bio_required").eq("project_id", projectId).eq("person_id", personId).maybeSingle(),
     admin.from("project_publicity_settings").select("bio_due_on, headshot_due_on, reminders_enabled, bio_character_limit").eq("project_id", projectId).maybeSingle(),
     admin.from("external_links").select("external_id").eq("local_entity_type", "project").eq("local_entity_id", projectId).eq("external_app", "playbill").eq("external_schema", "app_playbill").eq("external_table", "shows").maybeSingle()
   ]);
-  if (!person || !project || !submission) throw new Error("The publicity reminder record could not be found.");
+  if (!person || !project || !initialSubmission) throw new Error("The publicity reminder record could not be found.");
   if (!projectOperationsEnabled(project)) throw new Error("Publicity emails are paused for this production.");
   if (settings && !settings.reminders_enabled && options.mode !== "approval_request") throw new Error("Publicity reminders are disabled for this project.");
-  if (submission.bio_required === false) throw new Error("This person is marked bio not required and cannot receive publicity reminders.");
+  if (initialSubmission.bio_required === false) throw new Error("This person is marked bio not required and cannot receive publicity reminders.");
+  let submission = initialSubmission;
+  const check = await checkPlaybillBio(submission.id);
+  if (["review","missing_person_link"].includes(check.state)) throw new Error(check.reason || "Review the two bios before sending a reminder.");
+  if (check.state === "inactive" || check.state === "not_required" || check.state === "missing") throw new Error("This publicity record is not eligible for reminders.");
+  if (options.mode === "approval_request" && hasPlaybillApproval(check)) throw new Error("The bio is already approved in Playbill. No approval email was sent.");
+  if (check.state === "matched" || check.state === "imported") {
+    const { data, error } = await admin.from("project_publicity_submissions")
+      .select("id, bio, headshot_url, status, playbill_submission_status, reminder_count, bio_required").eq("id", submission.id).maybeSingle();
+    if (error || !data || data.bio_required === false) throw new Error("Publicity could not be verified before sending.");
+    submission = data;
+  }
   if (submission.playbill_submission_status === "locked") throw new Error("This submission is locked in Playbill.");
   if (playbillLink?.external_id) {
     const show = await fetchPlaybillShowById(String(playbillLink.external_id));
@@ -158,7 +170,7 @@ export async function sendPublicityReminder(
   try {
     delivery = await sendHtmlEmail(
       { to: email, subject, html },
-      { projectId, idempotencyKey: options.idempotencyKey }
+      { projectId, idempotencyKey: options.idempotencyKey ?? `publicity-reminder-${submission.id}-${crypto.randomUUID()}` }
     );
   }
   catch (error) {

@@ -36,6 +36,7 @@ type Publicity = {
   editorial_approved_at: string | null;
   playbill_sync_status: string;
   playbill_sync_error: string;
+  playbill_review_reason: string;
   playbill_synced_at: string | null;
   playbill_submission_status: string;
   playbill_locked_at: string | null;
@@ -67,7 +68,7 @@ export default async function ProjectPublicityPage({ params, searchParams }: { p
   const [{ data: project }, { data: assignments }, { data: submissions }, { data: playbillLink }, { data: settings }] = await Promise.all([
     supabase.from("projects").select("id, title").eq("id", projectId).maybeSingle(),
     supabase.from("role_assignments").select("id, person_id, status, people(full_name, first_name, last_name, preferred_name, email, auth_user_id, publicity_profile_version), project_roles(name, role_group)").eq("project_id", projectId).not("status", "in", "(declined,withdrawn)").order("created_at"),
-    supabase.from("project_publicity_submissions").select("id, person_id, credited_name, bio, headshot_url, source_profile_version, status, person_approved_at, editorial_approved_at, playbill_sync_status, playbill_sync_error, playbill_synced_at, playbill_submission_status, playbill_locked_at, last_reminder_sent_at, reminder_count, bio_required").eq("project_id", projectId),
+    supabase.from("project_publicity_submissions").select("id, person_id, credited_name, bio, headshot_url, source_profile_version, status, person_approved_at, editorial_approved_at, playbill_sync_status, playbill_sync_error, playbill_review_reason, playbill_synced_at, playbill_submission_status, playbill_locked_at, last_reminder_sent_at, reminder_count, bio_required").eq("project_id", projectId),
     supabase.from("external_links").select("id").eq("local_entity_type", "project").eq("local_entity_id", projectId).eq("external_app", "playbill").eq("external_table", "shows").maybeSingle(),
     supabase.from("project_publicity_settings").select("bio_due_on, headshot_due_on, reminders_enabled, reminder_automation_enabled, reminder_cadence_days, reminder_due_soon_days, reminder_send_last_day, last_automatic_reminder_run_at, bio_character_limit").eq("project_id", projectId).maybeSingle()
   ]);
@@ -107,6 +108,7 @@ export default async function ProjectPublicityPage({ params, searchParams }: { p
         playbillStatus: item?.playbill_submission_status ?? "pending",
         playbillSyncStatus: item?.playbill_sync_status ?? "not_ready",
         playbillSyncError: item?.playbill_sync_error ?? "",
+        playbillReviewReason: item?.playbill_review_reason ?? "",
         lastReminderSentAt: item?.last_reminder_sent_at ?? null,
         reminderCount: item?.reminder_count ?? 0,
         bioRequired: item?.bio_required ?? true

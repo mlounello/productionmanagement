@@ -10,6 +10,7 @@ import { publicitySyncFailureStatus, syncApprovedPublicityToPlaybill } from "@/l
 import { sanitizeRichText, stripRichTextToPlain } from "@/lib/rich-text";
 import { notifyProjectManagers } from "@/lib/project-admin-notifications";
 import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
+import { checkPlaybillBio, hasPlaybillApproval } from "@/lib/playbill-bio-reconciliation";
 
 const profileSchema = z.object({
   personId: z.string().uuid(),
@@ -142,6 +143,16 @@ export async function approveMyPublicitySubmissionAction(formData: FormData) {
   const { data: person } = await supabase.from("people").select("id").eq("id", submission.person_id).eq("auth_user_id", user.id).maybeSingle();
   if (!person) redirect("/my-profile?error=That%20submission%20does%20not%20belong%20to%20you.");
   if (!await acceptsProjectOperations(submission.project_id)) redirect("/my-profile?error=Publicity%20is%20closed%20for%20this%20production.");
+  const currentBio = await checkPlaybillBio(submissionId).catch(() => null);
+  if (!currentBio || currentBio.state === "review") redirect(`/my-profile?error=${encodeURIComponent("Production management needs to review this bio before it can be submitted.")}`);
+  if (hasPlaybillApproval(currentBio) || currentBio.production_status === "person_approved") {
+    revalidatePath("/my-profile");
+    redirect("/my-profile?success=Your%20existing%20Playbill%20submission%20is%20already%20on%20file.");
+  }
+  if (currentBio.state === "imported") {
+    revalidatePath("/my-profile");
+    redirect("/my-profile?success=A%20newer%20copy%20came%20from%20Playbill.%20Review%20it%20before%20approving.");
+  }
   if (!['draft', 'awaiting_person_approval', 'changes_requested'].includes(String(submission.status))) {
     redirect("/my-profile?error=This%20production%20copy%20is%20not%20awaiting%20your%20approval.");
   }
@@ -162,8 +173,9 @@ export async function approveMyPublicitySubmissionAction(formData: FormData) {
   const { error } = await supabase.rpc("approve_my_project_publicity", { target_submission_id: submissionId });
   if (error) redirect(`/my-profile?error=${encodeURIComponent(error.message)}`);
   let syncWarning = "";
+  let direction;
   try {
-    await syncApprovedPublicityToPlaybill(submissionId);
+    direction = (await syncApprovedPublicityToPlaybill(submissionId)).direction;
   } catch (syncError) {
     syncWarning = syncError instanceof Error ? syncError.message : "Unknown Playbill sync error.";
     await supabase.from("project_publicity_submissions").update({
@@ -171,7 +183,7 @@ export async function approveMyPublicitySubmissionAction(formData: FormData) {
     }).eq("id", submissionId);
   }
 
-  try {
+  if (direction !== "from_playbill") try {
     const [{ data: approvingPerson }, { data: approvedSubmission }] = await Promise.all([
       supabase.from("people").select("full_name").eq("id", submission.person_id).maybeSingle(),
       supabase.from("project_publicity_submissions").select("person_approved_at").eq("id", submissionId).maybeSingle()
@@ -196,6 +208,7 @@ export async function approveMyPublicitySubmissionAction(formData: FormData) {
   if (syncWarning) {
     redirect(`/my-profile?error=${encodeURIComponent(`Your copy was approved, but Playbill could not receive it yet: ${syncWarning}`)}`);
   }
+  if (direction === "from_playbill") redirect("/my-profile?success=Your%20existing%20Playbill%20copy%20was%20reconciled.");
   redirect("/my-profile?success=Approved%20and%20submitted%20to%20Playbill%20for%20editorial%20review.");
 }
 

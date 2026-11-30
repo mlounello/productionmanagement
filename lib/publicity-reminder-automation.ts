@@ -95,6 +95,7 @@ export async function runAutomaticPublicityReminders(now = new Date()): Promise<
     const { data: submissionRows, error: submissionsError } = await admin
       .from("project_publicity_submissions")
       .select("id,project_id,person_id,bio,headshot_url,status,playbill_submission_status,bio_required,last_reminder_sent_at,people(email,publicity_bio,publicity_headshot_url)")
+      .eq("playbill_review_reason","")
       .eq("project_id", settings.project_id);
     if (submissionsError) {
       result.failed += 1;

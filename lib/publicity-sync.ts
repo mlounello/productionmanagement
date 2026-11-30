@@ -4,6 +4,7 @@ import { publicitySyncBlockReason, publicityWritesDisabledReason, type PlaybillP
 import { stripRichTextToPlain } from "@/lib/rich-text";
 import { syncAssignmentToPlaybillAsSystem } from "@/lib/playbill-sync";
 import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
+import { checkPlaybillBio, type PlaybillBioCheck } from "@/lib/playbill-bio-reconciliation";
 
 export class PublicitySyncError extends Error {
   readonly syncStatus: "disabled" | "failed";
@@ -23,6 +24,13 @@ export async function syncApprovedPublicityToPlaybill(submissionId: string) {
   // A person approval can originate from a passwordless contributor session,
   // which should not need direct write privileges in the Playbill schema.
   const supabase = createSupabaseAdminClient();
+  async function reconcileExistingCopy(syncedAssignmentCount: number, dependencyWarnings: string[]) {
+    const { data, error } = await supabase.rpc("push_publicity_to_playbill", { target_submission_id: submissionId });
+    if (error || !data?.state || !["matched","imported","pushed"].includes(data.state)) {
+      throw new PublicitySyncError(error?.message || data?.reason || "The existing Playbill bio could not be safely reconciled.");
+    }
+    return { syncedAssignmentCount, dependencyWarnings, direction: data.state === "pushed" ? "to_playbill" as const : "from_playbill" as const };
+  }
   try {
     const disabledReason = publicityWritesDisabledReason(ENABLE_PLAYBILL_WRITES);
     if (disabledReason) throw new PublicitySyncError(disabledReason, "disabled");
@@ -32,6 +40,10 @@ export async function syncApprovedPublicityToPlaybill(submissionId: string) {
     if (submissionError || !submission) throw new Error(submissionError?.message ?? "Publicity submission not found.");
     if (!await acceptsProjectOperations(submission.project_id)) throw new PublicitySyncError("Playbill publicity sync is paused for this production.", "disabled");
     if (submission.bio_required === false) throw new PublicitySyncError("This person is marked bio not required for this project.", "disabled");
+    const existing = await checkPlaybillBio(submissionId);
+    if (existing.state === "review") throw new PublicitySyncError(existing.reason || "Compare both bios before sending.");
+    if (existing.state === "imported") return { syncedAssignmentCount: 0, dependencyWarnings: [], direction: "from_playbill" as const };
+    if (existing.state === "matched" && existing.playbill_status && !["pending","draft"].includes(existing.playbill_status)) return await reconcileExistingCopy(0, []);
     const visibleBio = stripRichTextToPlain(String(submission.bio ?? ""));
     if (!visibleBio) throw new PublicitySyncError("A saved show-specific bio is required before it can be sent to Playbill.");
     const { data: settings } = await supabase.from("project_publicity_settings")
@@ -59,7 +71,7 @@ export async function syncApprovedPublicityToPlaybill(submissionId: string) {
     let syncedAssignmentCount = 0;
     for (const assignment of assignments) {
       try {
-        const result = await syncAssignmentToPlaybillAsSystem(submission.project_id, String(assignment.id));
+        const result = await syncAssignmentToPlaybillAsSystem(submission.project_id, String(assignment.id), { verifiedEmailOnly: true });
         if (result) syncedAssignmentCount += 1;
       } catch (error) {
         const message = error instanceof Error ? error.message : "Playbill assignment sync failed.";
@@ -74,6 +86,13 @@ export async function syncApprovedPublicityToPlaybill(submissionId: string) {
       throw new PublicitySyncError(`Production Management could not prepare the Playbill role automatically: ${dependencyWarnings[0]}`);
     }
 
+    const current = await checkPlaybillBio(submissionId);
+    if (current.state === "review") throw new PublicitySyncError(current.reason || "Compare both bios before sending.");
+    if (current.state === "imported") return { syncedAssignmentCount, dependencyWarnings, direction: "from_playbill" as const };
+    if (current.state === "matched" && current.playbill_status && !["pending","draft"].includes(current.playbill_status)) {
+      // Closed shows may be read or reconciled, but never written.
+      return await reconcileExistingCopy(syncedAssignmentCount, dependencyWarnings);
+    }
     const { data: writeState, error: stateError } = await supabase.rpc("get_publicity_playbill_sync_state", {
       target_submission_id: submissionId
     });
@@ -81,9 +100,11 @@ export async function syncApprovedPublicityToPlaybill(submissionId: string) {
     const blockReason = publicitySyncBlockReason(writeState as PlaybillPublicityWriteState | null);
     if (blockReason) throw new PublicitySyncError(blockReason);
 
-    const { error } = await supabase.rpc("push_publicity_to_playbill", { target_submission_id: submissionId });
+    const { data, error } = await supabase.rpc("push_publicity_to_playbill", { target_submission_id: submissionId });
     if (error) throw new PublicitySyncError(error.message);
-    return { syncedAssignmentCount, dependencyWarnings };
+    const result = data as PlaybillBioCheck | null;
+    if (!result || !["pushed", "matched", "imported"].includes(result.state)) throw new PublicitySyncError(result?.reason || "The show or person link is not ready for a safe Playbill sync.");
+    return { syncedAssignmentCount, dependencyWarnings, direction: result.state === "pushed" ? "to_playbill" as const : "from_playbill" as const };
   } catch (error) {
     const message = error instanceof Error ? error.message : "Playbill publicity sync failed.";
     await supabase.from("project_publicity_submissions").update({

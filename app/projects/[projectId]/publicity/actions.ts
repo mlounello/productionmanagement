@@ -10,6 +10,7 @@ import { syncAssignmentToPlaybillAsSystem } from "@/lib/playbill-sync";
 import { sendPublicityReminder } from "@/lib/profile-access-links";
 import { sanitizeRichText, stripRichTextToPlain } from "@/lib/rich-text";
 import { firstAndLastName } from "@/lib/person-display-name";
+import { checkPlaybillBio, hasPlaybillApproval } from "@/lib/playbill-bio-reconciliation";
 
 const uuid = z.string().uuid();
 const copySchema = z.object({
@@ -177,11 +178,28 @@ export async function requestPublicityApprovalAction(formData: FormData) {
     .eq("id", submissionId).eq("project_id", projectId).maybeSingle();
   if (readError || !before) redirect(path(projectId, "error", readError?.message ?? "Publicity record not found."));
   if (before.bio_required === false) redirect(path(projectId, "error", "Restore the bio requirement before requesting approval."));
-  if (before.playbill_submission_status === "locked") redirect(path(projectId, "error", "This Playbill copy is already final and locked."));
-  if (!stripRichTextToPlain(String(before.bio ?? ""))) redirect(path(projectId, "error", "Add or refresh the production bio before requesting the person's approval."));
+  const checked = await checkPlaybillBio(submissionId).catch(() => null);
+  if (!checked || ["review","missing_person_link"].includes(checked.state)) {
+    revalidatePath(`/projects/${projectId}/publicity`);
+    redirect(path(projectId, "error", checked?.reason || "Playbill couldn’t be checked. No approval request was sent."));
+  }
+  if (["inactive","not_required","missing"].includes(checked.state)) redirect(path(projectId, "error", "This record does not accept new approval requests."));
+  if (hasPlaybillApproval(checked) || checked.production_status === "person_approved") {
+    revalidatePath(`/projects/${projectId}/publicity`);
+    revalidatePath("/dashboard");
+    redirect(path(projectId, "success", "The existing Playbill status was reconciled. No approval email was sent."));
+  }
+  const { data: latest } = await supabase.from("project_publicity_submissions")
+    .select("status,bio,updated_at,playbill_submission_status,bio_required")
+    .eq("id", submissionId).eq("project_id", projectId).maybeSingle();
+  if (!latest || !latest.bio_required || !["draft","awaiting_person_approval","changes_requested"].includes(latest.status) || latest.playbill_submission_status === "locked") {
+    redirect(path(projectId, "error", "This copy is no longer waiting for person approval."));
+  }
+  if (!stripRichTextToPlain(String(latest.bio ?? ""))) redirect(path(projectId, "error", "Add or refresh the production bio before requesting the person's approval."));
   const { data: requested, error } = await supabase.from("project_publicity_submissions")
-    .update({ status: "awaiting_person_approval", person_approved_at: null, person_approved_by: null, editorial_approved_at: null, editorial_approved_by: null, playbill_sync_status: "not_ready", playbill_sync_error: "" })
+    .update({ status: "awaiting_person_approval", person_approved_at: null, person_approved_by: null, editorial_approved_at: null, editorial_approved_by: null })
     .eq("id", submissionId).eq("project_id", projectId)
+    .eq("updated_at", latest.updated_at)
     .select("updated_at").maybeSingle();
   if (error || !requested) redirect(path(projectId, "error", error?.message ?? "Approval request could not be saved."));
   let deliveredTo = "";
@@ -192,13 +210,32 @@ export async function requestPublicityApprovalAction(formData: FormData) {
     });
     deliveredTo = delivery.email;
   } catch (sendError) {
-    if (before.status !== "awaiting_person_approval") {
-      await supabase.from("project_publicity_submissions").update({ status: before.status }).eq("id", submissionId).eq("project_id", projectId);
+    if (latest.status !== "awaiting_person_approval") {
+      await supabase.from("project_publicity_submissions").update({ status: latest.status }).eq("id", submissionId).eq("project_id", projectId).eq("updated_at", requested.updated_at);
     }
     redirect(path(projectId, "error", `Approval request was not sent: ${sendError instanceof Error ? sendError.message : "Unknown email error."}`));
   }
   revalidatePath(`/projects/${projectId}/publicity`);
   redirect(path(projectId, "success", `Approval request sent through Siena Gmail to ${deliveredTo}.`));
+}
+
+export async function checkProjectPublicitySyncAction(projectId: string, submissionId: string) {
+  await requireUser();
+  if (!uuid.safeParse(projectId).success || !uuid.safeParse(submissionId).success) return { error: "Invalid publicity record." };
+  try {
+    await requirePublicityManager(projectId);
+    const supabase = await createSupabaseServerClient();
+    const { data, error } = await supabase.from("project_publicity_submissions").select("id")
+      .eq("project_id", projectId).eq("id", submissionId).maybeSingle();
+    if (error || !data) return { error: "Publicity record not found." };
+    const result = await checkPlaybillBio(submissionId, true);
+    revalidatePath(`/projects/${projectId}/publicity`);
+    revalidatePath("/dashboard");
+    revalidatePath("/my-profile");
+    return { result };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Playbill couldn’t be checked." };
+  }
 }
 
 export async function approveAndSyncPublicityAction(formData: FormData) {
@@ -224,8 +261,13 @@ export async function retryPublicitySyncAction(formData: FormData) {
   await requireUser();
   const projectId = uuid.parse(String(formData.get("projectId") ?? ""));
   const submissionId = uuid.parse(String(formData.get("submissionId") ?? ""));
+  await requirePublicityManager(projectId);
+  const manager = await createSupabaseServerClient();
+  const { data: record } = await manager.from("project_publicity_submissions").select("id").eq("project_id", projectId).eq("id", submissionId).maybeSingle();
+  if (!record) redirect(path(projectId, "error", "Publicity record not found."));
+  let direction;
   try {
-    await syncApprovedPublicityToPlaybill(submissionId);
+    direction = (await syncApprovedPublicityToPlaybill(submissionId)).direction;
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown Playbill error.";
     const supabase = await createSupabaseServerClient();
@@ -233,7 +275,7 @@ export async function retryPublicitySyncAction(formData: FormData) {
     redirect(path(projectId, "error", message));
   }
   revalidatePath(`/projects/${projectId}/publicity`);
-  redirect(path(projectId, "success", "Approved copy resynced to Playbill."));
+  redirect(path(projectId, "success", direction === "from_playbill" ? "Existing Playbill copy and status reconciled without resubmitting." : "Approved copy sent to Playbill."));
 }
 
 export async function savePublicitySettingsAction(formData: FormData) {

@@ -237,7 +237,8 @@ export async function markProjectRolePlaybillSyncFailed(projectId: string, roleI
 async function syncAssignmentToPlaybillWithClient(
   supabase: PmClient,
   projectId: string,
-  assignmentId: string
+  assignmentId: string,
+  verifiedEmailOnly = false
 ) {
   if (!ENABLE_PLAYBILL_WRITES) return null;
   const show = await getLinkedDraftShow(supabase, projectId);
@@ -294,7 +295,7 @@ async function syncAssignmentToPlaybillWithClient(
   if (playbillPerson) {
     playbillPerson = await updatePlaybillPersonIdentity(playbillPerson.id, personInput);
   } else {
-    playbillPerson = await findPlaybillPerson(personInput);
+    playbillPerson = await findPlaybillPerson(personInput, verifiedEmailOnly);
     playbillPerson = playbillPerson
       ? await updatePlaybillPersonIdentity(playbillPerson.id, personInput)
       : await createPlaybillPerson(personInput);
@@ -391,13 +392,14 @@ export async function syncAssignmentToPlaybill(projectId: string, assignmentId: 
   return syncAssignmentToPlaybillWithClient(await createSupabaseServerClient(), projectId, assignmentId);
 }
 
-export async function syncAssignmentToPlaybillAsSystem(projectId: string, assignmentId: string) {
+export async function syncAssignmentToPlaybillAsSystem(projectId: string, assignmentId: string, options: { verifiedEmailOnly?: boolean } = {}) {
   // Automatic lifecycle work can originate from a passwordless contributor or
   // a cron retry, neither of which should need project-management RLS grants.
   return syncAssignmentToPlaybillWithClient(
     createSupabaseAdminClient() as unknown as PmClient,
     projectId,
-    assignmentId
+    assignmentId,
+    options.verifiedEmailOnly
   );
 }
 

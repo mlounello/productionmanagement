@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   refreshPublicityFromProfileAction,
   requestPublicityApprovalAction,
@@ -8,7 +8,8 @@ import {
   saveProjectPublicityCopyAction,
   sendBulkPublicityRemindersAction,
   sendPublicityReminderAction,
-  setBioRequiredAction
+  setBioRequiredAction,
+  checkProjectPublicitySyncAction
 } from "@/app/projects/[projectId]/publicity/actions";
 import { PublicityBioField, PublicityBioPreview } from "@/components/publicity-bio-field";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -29,6 +30,7 @@ export type PublicityDirectoryPerson = {
   playbillStatus: string;
   playbillSyncStatus: string;
   playbillSyncError: string;
+  playbillReviewReason: string;
   lastReminderSentAt: string | null;
   reminderCount: number;
   bioRequired: boolean;
@@ -40,7 +42,9 @@ function title(value: string) {
 
 function needsFor(person: PublicityDirectoryPerson) {
   if (!person.submissionId) return ["Publicity record"];
-  if (!person.bioRequired || person.playbillStatus === "locked") return [];
+  if (!person.bioRequired) return [];
+  if (person.playbillReviewReason) return ["Sync review"];
+  if (person.playbillStatus === "locked") return [];
   return [
     !stripRichTextToPlain(person.bio) ? "Bio" : null,
     !person.headshotUrl.trim() ? "Headshot" : null,
@@ -76,13 +80,16 @@ export function PublicityDirectory({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("attention");
   const [reminderIds, setReminderIds] = useState<Set<string>>(new Set());
+  const [checkingSync, startSyncCheck] = useTransition();
+  const [syncCheck, setSyncCheck] = useState<{ id: string; message: string; remoteBio?: string } | null>(null);
   const selected = people.find((person) => person.personId === selectedId) ?? null;
+  const selectedCheck = syncCheck?.id === selected?.submissionId ? syncCheck : null;
   const selectedHasBio = Boolean(selected && stripRichTextToPlain(selected.bio));
   const visible = useMemo(() => people.filter((person) => {
     const haystack = [person.name, person.email, ...person.roles, person.status, person.playbillStatus].join(" ").toLowerCase();
     return (!search || haystack.includes(search.toLowerCase())) && filterMatches(person, filter);
   }), [people, search, filter]);
-  const visibleOutstanding = visible.filter((person) => person.submissionId && person.bioRequired && person.playbillStatus !== "locked" && needsFor(person).length);
+  const visibleOutstanding = visible.filter((person) => person.submissionId && person.bioRequired && !person.playbillReviewReason && person.playbillStatus !== "locked" && needsFor(person).length);
 
   useEffect(() => {
     function close(event: KeyboardEvent) {
@@ -144,7 +151,7 @@ export function PublicityDirectory({
       <div className="publicity-table-header" role="row"><span>Remind</span><span>Name</span><span>Role</span><span>Needs</span><span>Person status</span><span>Playbill</span></div>
       {visible.length ? visible.map((person) => {
         const needs = needsFor(person);
-        const canRemind = Boolean(person.submissionId && person.bioRequired && person.playbillStatus !== "locked" && needs.length);
+        const canRemind = Boolean(person.submissionId && person.bioRequired && !person.playbillReviewReason && person.playbillStatus !== "locked" && needs.length);
         return <div className={`publicity-table-row${selectedId === person.personId ? " selected" : ""}`} role="row" key={person.personId}>
           <label className="publicity-reminder-check" title={canRemind ? "Include in the next reminder send" : "No reminder is needed"}>
             <input type="checkbox" checked={reminderIds.has(person.personId)} disabled={!canRemind || !remindersEnabled} onChange={() => toggleReminder(person.personId)}/>
@@ -171,7 +178,7 @@ export function PublicityDirectory({
         </div>
 
         {!selected.submissionId ? <section className="drawer-section static"><h3>Publicity record missing</h3><p className="setup-warning">Use “Repair any missing copies” in Publicity settings. Existing production copies will not be overwritten.</p></section> : <>
-          {selected.playbillSyncError ? <p className="setup-warning">{selected.playbillSyncError}</p> : null}
+          {selected.playbillReviewReason || selected.playbillSyncError ? <p className="setup-warning">{selected.playbillReviewReason || selected.playbillSyncError}</p> : null}
           {!selected.bioRequired ? <section className="drawer-section static"><h3>No bio required</h3><p className="muted">This person is excluded from publicity totals and reminders for this production.</p>{selectedHasBio ? <><p className="setup-warning">A saved bio exists even though this production is marked “bio not required.” Restore the requirement to review, approve, and send it to Playbill.</p><PublicityBioPreview bio={selected.bio} name={selected.creditedName} role={selected.roles.join(", ") || "Production role"}/></> : <p className="muted">No production bio is currently saved.</p>}</section> : selected.playbillStatus === "locked" ? <section className="drawer-section static"><h3>Final production copy</h3><PublicityBioPreview bio={selected.bio} name={selected.creditedName} role={selected.roles.join(", ") || "Production role"}/></section> : <form action={saveProjectPublicityCopyAction} className="stacked-form">
             <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="submissionId" value={selected.submissionId}/>
             <label className="field"><span>Credited name</span><input name="creditedName" defaultValue={selected.creditedName} required/></label>
@@ -183,12 +190,29 @@ export function PublicityDirectory({
           <section className="drawer-section static publicity-drawer-actions">
             <h3>Actions</h3>
             <div className="top-actions">
+              <button type="button" className="button secondary" disabled={checkingSync} onClick={() => {
+                const id = selected.submissionId;
+                if (!id) return;
+                startSyncCheck(async () => {
+                  const { result, error } = await checkProjectPublicitySyncAction(projectId, id);
+                  const message = error || result?.reason || (result?.state === "matched" ? "Both bios match. The Playbill status was verified." :
+                    result?.state === "imported" ? "The Playbill bio was brought into Production Management." :
+                    result?.state === "ready" ? "No competing Playbill bio is blocking the normal approval workflow." :
+                    "There is no eligible linked Playbill bio to reconcile.");
+                  setSyncCheck({ id, message, remoteBio: result?.state === "review" ? result.playbill_bio : undefined });
+                });
+              }}>{checkingSync ? "Checking Playbill…" : "Check Playbill sync"}</button>
               {selected.bioRequired && selected.playbillStatus !== "locked" ? <form action={refreshPublicityFromProfileAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="submissionId" value={selected.submissionId}/><button className="button secondary" type="submit">Refresh from profile</button></form> : null}
-              {selected.bioRequired && selected.playbillStatus !== "locked" && ["draft", "changes_requested", "awaiting_person_approval"].includes(selected.status) ? <form action={requestPublicityApprovalAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="submissionId" value={selected.submissionId}/><button type="submit">{selected.status === "awaiting_person_approval" ? "Resend approval request" : "Request person approval"}</button></form> : null}
-              {selected.bioRequired && selected.playbillStatus !== "locked" && ["person_approved", "approved"].includes(selected.status) && selected.playbillSyncStatus !== "synced" ? <form action={retryPublicitySyncAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="submissionId" value={selected.submissionId}/><button type="submit">Retry Playbill submission</button></form> : null}
-              {selected.bioRequired && selected.playbillStatus !== "locked" && needsFor(selected).length ? <form action={sendPublicityReminderAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="personId" value={selected.personId}/><button className="button secondary" type="submit" disabled={!remindersEnabled}>Send reminder</button></form> : null}
+              {selected.bioRequired && !selected.playbillReviewReason && selected.playbillStatus !== "locked" && ["draft", "changes_requested", "awaiting_person_approval"].includes(selected.status) ? <form action={requestPublicityApprovalAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="submissionId" value={selected.submissionId}/><button type="submit">{selected.status === "awaiting_person_approval" ? "Resend approval request" : "Request person approval"}</button></form> : null}
+              {selected.bioRequired && !selected.playbillReviewReason && selected.playbillStatus !== "locked" && ["person_approved", "approved"].includes(selected.status) && selected.playbillSyncStatus !== "synced" ? <form action={retryPublicitySyncAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="submissionId" value={selected.submissionId}/><button type="submit">Retry Playbill submission</button></form> : null}
+              {selected.bioRequired && !selected.playbillReviewReason && selected.playbillStatus !== "locked" && needsFor(selected).length ? <form action={sendPublicityReminderAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="personId" value={selected.personId}/><button className="button secondary" type="submit" disabled={!remindersEnabled}>Send reminder</button></form> : null}
               {selected.playbillStatus !== "locked" ? <form action={setBioRequiredAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="submissionId" value={selected.submissionId}/><input type="hidden" name="bioRequired" value={selected.bioRequired ? "false" : "true"}/><button className="button secondary" type="submit">{selected.bioRequired ? "Mark bio not required" : "Require bio"}</button></form> : null}
             </div>
+            {selectedCheck && <p role="status">{selectedCheck.message}</p>}
+            {selectedCheck?.remoteBio !== undefined && <div className="grid two">
+              <div><h4>Production Management</h4><PublicityBioPreview bio={selected.bio} name={selected.creditedName} role={selected.roles.join(", ") || "Production role"}/></div>
+              <div><h4>Playbill</h4>{selectedCheck.remoteBio ? <PublicityBioPreview bio={selectedCheck.remoteBio} name={selected.creditedName} role={selected.roles.join(", ") || "Production role"}/> : <p>No bio saved.</p>}</div>
+            </div>}
             {selected.lastReminderSentAt ? <p className="muted">{selected.reminderCount} reminder{selected.reminderCount === 1 ? "" : "s"} sent · Last {new Date(selected.lastReminderSentAt).toLocaleString("en-US")}</p> : <p className="muted">No publicity reminder has been sent yet.</p>}
           </section>
         </>}

@@ -24,7 +24,7 @@ type Profile = {
   publicity_bio: string; publicity_headshot_url: string; publicity_profile_version: number;
   performance_interests:string[];technical_interests:string[];vocal_range:string;instruments:string;special_skills:string;performance_experience:string;technical_experience:string;certifications_training:string;dance_styles:string[];dance_experience:string;
 };
-type Submission = { id: string; project_id: string; credited_name: string; bio: string; headshot_url: string; status: string; playbill_submission_status: string; playbill_locked_at: string | null; source_profile_version: number; bio_required: boolean; projects: { title: string } | null };
+type Submission = { id: string; project_id: string; credited_name: string; bio: string; headshot_url: string; status: string; playbill_submission_status: string; playbill_locked_at: string | null; playbill_review_reason: string; source_profile_version: number; bio_required: boolean; projects: { title: string } | null };
 type PublicitySettings = { project_id: string; bio_due_on: string | null; headshot_due_on: string | null; bio_character_limit: number };
 type Assignment = { id: string; status: string; is_guest_artist: boolean; projects: { id: string; title: string; starts_on: string | null; ends_on: string | null } | null; project_roles: { name: string; role_group: string; department: string } | null };
 type Accomplishment = { id: string; title: string; accomplishment_type: string; issuer: string; awarded_on: string | null; description: string; projects: { title: string } | null };
@@ -59,7 +59,7 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
   const typedProfile = profile as Profile;
   const admin = createSupabaseAdminClient();
   const [{ data: submissions }, { data: assignments }, { data: accomplishments }, { data: notes }, { data: publicitySettings }, { data: availabilityAccess }] = await Promise.all([
-    supabase.from("project_publicity_submissions").select("id, project_id, credited_name, bio, headshot_url, status, playbill_submission_status, playbill_locked_at, source_profile_version, bio_required, projects(title)").eq("person_id", typedProfile.id).order("updated_at", { ascending: false }),
+    supabase.from("project_publicity_submissions").select("id, project_id, credited_name, bio, headshot_url, status, playbill_submission_status, playbill_locked_at, playbill_review_reason, source_profile_version, bio_required, projects(title)").eq("person_id", typedProfile.id).order("updated_at", { ascending: false }),
     supabase.from("role_assignments").select("id, status, is_guest_artist, projects(id, title, starts_on, ends_on), project_roles(name, role_group, department)").eq("person_id", typedProfile.id).order("created_at", { ascending: false }),
     supabase.from("profile_accomplishments").select("id, title, accomplishment_type, issuer, awarded_on, description, projects(title)").eq("person_id", typedProfile.id).eq("visibility", "client_visible").order("awarded_on", { ascending: false }),
     supabase.from("person_notes").select("id, note, created_at, projects(title)").eq("person_id", typedProfile.id).eq("visibility", "client_visible").order("created_at", { ascending: false }),
@@ -182,7 +182,8 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
               <button type="submit" className="secondary">Save show-specific bio</button>
             </form>}
             {submission.headshot_url ? <p><a href={submission.headshot_url} target="_blank" rel="noreferrer">Review production headshot</a></p> : <p className="setup-warning">A headshot is still needed. Upload the reusable headshot above.</p>}
-            {!locked && ["draft", "awaiting_person_approval", "changes_requested"].includes(submission.status) ? <form action={approveMyPublicitySubmissionAction}><input type="hidden" name="submissionId" value={submission.id} /><button type="submit">Approve &amp; submit to Playbill</button></form> : null}
+            {submission.playbill_review_reason ? <p className="setup-warning">Production management needs to review the Playbill copy before you can submit this bio.</p> :
+              !locked && ["draft", "awaiting_person_approval", "changes_requested"].includes(submission.status) ? <form action={approveMyPublicitySubmissionAction}><input type="hidden" name="submissionId" value={submission.id} /><button type="submit">Approve &amp; submit to Playbill</button></form> : null}
             {!locked ? <form action={setMyProjectBioRequiredAction}><input type="hidden" name="submissionId" value={submission.id}/><input type="hidden" name="bioRequired" value="false"/><button type="submit" className="button secondary">No bio needed for this production</button></form> : null}
             {locked ? <p className="muted">This final Playbill copy remains here for historical reference and can no longer be changed.</p> : null}
             </>}

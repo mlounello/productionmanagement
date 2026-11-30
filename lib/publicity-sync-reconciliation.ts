@@ -7,11 +7,14 @@ export type PublicitySyncReconciliationResult = {
   synced: number;
   failed: number;
   failures: Array<{ submissionId: string; error: string }>;
+  inbound?: { inspected: number; review_count: number; failed: number };
 };
 
 export async function runPublicitySyncReconciliation(limit = 100): Promise<PublicitySyncReconciliationResult> {
-  if (!ENABLE_PLAYBILL_WRITES) return { inspected: 0, synced: 0, failed: 0, failures: [] };
   const admin = createSupabaseAdminClient();
+  const { data: inbound, error: inboundError } = await admin.rpc("reconcile_playbill_bios_batch", { batch_limit: Math.min(500, limit * 3), allow_link_repair: ENABLE_PLAYBILL_WRITES });
+  if (inboundError) throw new Error("Could not check existing Playbill bios before reconciliation.");
+  if (!ENABLE_PLAYBILL_WRITES) return { inspected: 0, synced: 0, failed: 0, failures: [], inbound };
   const { data, error } = await admin
     .from("project_publicity_submissions")
     .select("id, playbill_submission_status, projects!inner(status,operations_suspended)")
@@ -29,7 +32,8 @@ export async function runPublicitySyncReconciliation(limit = 100): Promise<Publi
     inspected: candidates.length,
     synced: 0,
     failed: 0,
-    failures: []
+    failures: [],
+    inbound
   };
 
   for (const candidate of candidates) {

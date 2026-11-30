@@ -218,19 +218,30 @@ export async function fetchPlaybillPersonById(id: string) {
   return data as PlaybillPerson | null;
 }
 
-export async function findPlaybillPerson(input: PlaybillPersonInput) {
+export async function findPlaybillPerson(input: PlaybillPersonInput, verifiedEmailOnly = false) {
   const supabase = createPlaybillIntegrationClient();
   let query = supabase
     .schema("app_playbill")
     .from("people")
     .select("id, program_id, full_name, first_name, last_name, preferred_name, pronouns, email, role_title, team_type")
     .eq("program_id", input.programId)
-    .limit(1);
+    .limit(verifiedEmailOnly ? 2 : 1);
 
   if (input.email) {
-    query = query.ilike("email", input.email);
+    const exactEmail = input.email.trim().replace(/[\\%_*]/g, "\\$&");
+    query = query.ilike("email", verifiedEmailOnly ? exactEmail : input.email);
   } else {
+    if (verifiedEmailOnly) throw new Error("No verified Playbill person link or email is available. Link the assignment before sending the bio.");
     query = query.ilike("full_name", input.fullName);
+  }
+
+  if (verifiedEmailOnly) {
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    if ((data?.length ?? 0) > 1 || (data?.[0] && data[0].email?.trim().toLowerCase() !== input.email.trim().toLowerCase())) {
+      throw new Error("The Playbill email match is ambiguous. Verify the person link before sending the bio.");
+    }
+    return (data?.[0] ?? null) as PlaybillPerson | null;
   }
 
   const { data, error } = await query.maybeSingle();
