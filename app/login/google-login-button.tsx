@@ -3,11 +3,7 @@
 import { useState } from "react";
 import { createSupabaseBrowserClient } from "@/lib/supabase-browser";
 
-function callbackUrl() {
-  return `${window.location.origin.replace(/\/+$/, "")}/auth/callback`;
-}
-
-export function GoogleLoginButton() {
+export function GoogleLoginButton({ next }: { next: string }) {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -20,7 +16,7 @@ export function GoogleLoginButton() {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {
-          redirectTo: callbackUrl()
+          redirectTo: `${window.location.origin}/auth/callback${next === "/projects" ? "" : `?next=${encodeURIComponent(next)}`}`
         }
       });
 

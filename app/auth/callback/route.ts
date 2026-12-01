@@ -9,6 +9,7 @@ export async function GET(request: NextRequest) {
   const tokenHash = url.searchParams.get("token_hash");
   const type = url.searchParams.get("type");
   const next = safeAuthDestination(url.searchParams.get("next"), "/projects");
+  const loginError = (error: string) => `/login?${new URLSearchParams({ next, error })}`;
   const origin = url.origin;
   const { applyCookies, cookieName, isSecure, supabase } = createSupabaseRouteClient(request);
   const stampCallback = (
@@ -39,18 +40,23 @@ export async function GET(request: NextRequest) {
     return response;
   };
   const prepareProfile = async () => {
-    if (!next.startsWith("/my-profile")) return null;
+    if (!next.startsWith("/my-profile")) {
+      await supabase.rpc("claim_pending_audition_access");
+      return null;
+    }
     const { error: claimError } = await supabase.rpc("claim_my_person_profile");
     if (claimError) return claimError.message;
     const { error: emailError } = await supabase.rpc("sync_my_person_email");
-    return emailError?.message ?? null;
+    if (emailError) return emailError.message;
+    await supabase.rpc("claim_pending_audition_access");
+    return null;
   };
 
   if (code) {
     const { data, error } = await supabase.auth.exchangeCodeForSession(code);
     if (error) {
       return stampCallback(
-        applyCookies(NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(error.message)}`, origin))),
+        applyCookies(NextResponse.redirect(new URL(loginError(error.message), origin))),
         {
           error: error.message,
           hasCode: true,
@@ -90,7 +96,7 @@ export async function GET(request: NextRequest) {
     });
     if (error) {
       return stampCallback(
-        applyCookies(NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(error.message)}`, origin))),
+        applyCookies(NextResponse.redirect(new URL(loginError(error.message), origin))),
         {
           error: error.message,
           hasCode: false,
@@ -129,7 +135,7 @@ export async function GET(request: NextRequest) {
       url.searchParams.get("error") ??
       "Missing authentication code.";
     return stampCallback(
-      applyCookies(NextResponse.redirect(new URL(`/login?error=${encodeURIComponent(errorDescription)}`, origin))),
+      applyCookies(NextResponse.redirect(new URL(loginError(errorDescription), origin))),
       {
         error: errorDescription,
         hasCode: false,

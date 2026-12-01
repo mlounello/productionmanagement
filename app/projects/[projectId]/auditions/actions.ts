@@ -123,8 +123,8 @@ export async function saveAuditionCalendarSettingsAction(formData:FormData){
   const calendarId=z.string().trim().min(1).max(320).parse(formData.get("calendarId"));
   const additionalGuestEmails=Array.from(new Set(String(formData.get("additionalGuestEmails")??"").split(/[\s,;]+/).map((value)=>value.trim().toLowerCase()).filter(Boolean)));
   if(additionalGuestEmails.some((email)=>!z.string().email().safeParse(email).success))redirect(calendarPath(projectId,"Every additional calendar guest must be a valid email address.",true));
-  const {error}=await supabase.from("project_google_calendar_settings").upsert({project_id:projectId,enabled:formData.get("enabled")==="on",calendar_id:calendarId,invite_directorial_team:formData.get("inviteDirectorialTeam")==="on",additional_guest_emails:additionalGuestEmails,updated_at:new Date().toISOString(),updated_by:user.id},{onConflict:"project_id"});
-  if(error)redirect(calendarPath(projectId,error.message,true));redirect(calendarPath(projectId,"Google Calendar invitation settings saved."));
+  const {error}=await supabase.from("project_google_calendar_settings").upsert({project_id:projectId,enabled:formData.get("enabled")==="on",calendar_id:calendarId,invite_directorial_team:formData.get("inviteDirectorialTeam")==="on",additional_guest_emails:additionalGuestEmails,audition_guests_can_see_guests:formData.get("auditionGuestsCanSeeGuests")==="on",updated_at:new Date().toISOString(),updated_by:user.id},{onConflict:"project_id"});
+  if(error)redirect(calendarPath(projectId,error.message,true));redirect(calendarPath(projectId,"Google Calendar settings saved. Sync current bookings to apply guest-list visibility to existing invitations."));
 }
 
 export async function testAuditionCalendarAction(formData:FormData){
@@ -503,12 +503,40 @@ export async function setAuditionReviewerAction(formData: FormData) {
   const projectId = uuid.parse(formData.get("projectId"));
   const userId = uuid.parse(formData.get("userId"));
   const reviewerRole = z.enum(["director", "production_manager", "intimacy_staff", "stage_manager"]).parse(formData.get("reviewerRole"));
-  const { supabase } = reviewerRole === "stage_manager" ? await projectManagerContext(projectId) : await context(projectId);
+  const { supabase, user } = await projectManagerContext(projectId);
   const { data: membership } = await supabase.from("project_memberships").select("id").eq("project_id", projectId).eq("user_id", userId).eq("active", true).limit(1).maybeSingle();
   if (!membership) redirect(path(projectId, "Reviewer must first be an active project member.", true));
   const { error } = await supabase.from("audition_reviewer_permissions").upsert({ project_id: projectId, user_id: userId, reviewer_role: reviewerRole, active: true }, { onConflict: "project_id,user_id,reviewer_role" });
   if (error) redirect(path(projectId, error.message, true));
-  redirect(path(projectId, "Audition reviewer access granted."));
+  await notifyConnectedAuditionStaff(projectId, userId, reviewerRole, user.id);
+}
+
+async function notifyAuditionStaff(projectId: string, personId: string, reviewerRole: string, actorUserId: string, accessStatus: string) {
+  let email: string;
+  try {
+    ({ email } = await sendAuditionAccessInvite({ projectId, personId, reviewerRole, actorUserId }));
+  } catch (error) {
+    console.error("[audition-staff-notification]", error instanceof Error ? error.name : "Delivery error");
+    redirect(`${path(projectId, `${accessStatus} Email delivery could not be confirmed. Check your Sent folder or delivery queue before sending again.`, true)}#access`);
+  }
+  redirect(`${path(projectId, `${accessStatus} Audition access email sent to ${email}.`)}#access`);
+}
+
+async function notifyConnectedAuditionStaff(projectId: string, userId: string, reviewerRole: string, actorUserId: string) {
+  const admin = createSupabaseAdminClient();
+  const { data: person } = await admin.from("people").select("id").eq("auth_user_id", userId).limit(1).maybeSingle();
+  if (!person) redirect(`${path(projectId, "Access is active, but no connected person profile was found for sending email. You can share the workspace link directly.", true)}#access`);
+  await notifyAuditionStaff(projectId, person.id, reviewerRole, actorUserId, "Access is active.");
+}
+
+export async function resendAuditionStaffAccessAction(formData: FormData) {
+  const projectId = uuid.parse(formData.get("projectId"));
+  const permissionId = uuid.parse(formData.get("permissionId"));
+  const { supabase, user } = await projectManagerContext(projectId);
+  const { data: permission } = await supabase.from("audition_reviewer_permissions")
+    .select("user_id,reviewer_role").eq("id", permissionId).eq("project_id", projectId).eq("active", true).maybeSingle();
+  if (!permission) redirect(`${path(projectId, "That reviewer no longer has access to this project.", true)}#access`);
+  await notifyConnectedAuditionStaff(projectId, permission.user_id, permission.reviewer_role, user.id);
 }
 
 export async function addAuditionProjectStaffAction(formData:FormData){
@@ -518,19 +546,26 @@ export async function addAuditionProjectStaffAction(formData:FormData){
   const {supabase,user}=await projectManagerContext(projectId);
   const {data:person,error:personError}=await supabase.from("people").select("id,auth_user_id,full_name,email").eq("id",personId).maybeSingle();
   if(personError||!person)redirect(path(projectId,personError?.message??"Staff profile not found.",true));
-  if(!person.auth_user_id){if(!String(person.email??"").trim())redirect(path(projectId,"Add an email address to this person before sending audition access.",true));const {error:inviteError}=await supabase.from("audition_access_invites").upsert({project_id:projectId,person_id:person.id,reviewer_role:reviewerRole,invited_by:user.id,claimed_by:null,claimed_at:null,updated_at:new Date().toISOString()},{onConflict:"project_id,person_id,reviewer_role"});if(inviteError)redirect(path(projectId,inviteError.message,true));try{const result=await sendAuditionAccessInvite({projectId,personId:person.id,reviewerRole,actorUserId:user.id});redirect(path(projectId,`${person.full_name} was invited as ${reviewerRole.replace(/_/g," ")}. Their access will activate automatically when they open the secure email sent to ${result.email}.`));}catch(error){await supabase.from("audition_access_invites").delete().eq("project_id",projectId).eq("person_id",person.id).eq("reviewer_role",reviewerRole);redirect(path(projectId,error instanceof Error?error.message:"Audition access invitation failed.",true));}}
+  if(!person.auth_user_id){
+    if(!String(person.email??"").trim())redirect(path(projectId,"Add an email address to this person before sending audition access.",true));
+    const {error:inviteError}=await supabase.from("audition_access_invites").upsert({
+      project_id:projectId,person_id:person.id,reviewer_role:reviewerRole,invited_by:user.id,claimed_by:null,claimed_at:null,updated_at:new Date().toISOString()
+    },{onConflict:"project_id,person_id,reviewer_role"});
+    if(inviteError)redirect(path(projectId,inviteError.message,true));
+    return await notifyAuditionStaff(projectId,person.id,reviewerRole,user.id,"Invitation saved; access activates when they open the private link.");
+  }
   const projectRole=reviewerRole==="production_manager"?"project_manager":"staff";
   const {error:membershipError}=await supabase.from("project_memberships").upsert({project_id:projectId,user_id:person.auth_user_id,person_id:person.id,role:projectRole,title:reviewerRole.replace(/_/g," "),active:true},{onConflict:"project_id,user_id,role"});
   if(membershipError)redirect(path(projectId,membershipError.message,true));
   const {error:permissionError}=await supabase.from("audition_reviewer_permissions").upsert({project_id:projectId,user_id:person.auth_user_id,reviewer_role:reviewerRole,active:true},{onConflict:"project_id,user_id,reviewer_role"});
   if(permissionError)redirect(path(projectId,permissionError.message,true));
-  redirect(path(projectId,`${person.full_name} was added to the project and granted ${reviewerRole.replace(/_/g," ")} audition access.`));
+  await notifyAuditionStaff(projectId, person.id, reviewerRole, user.id, "Access is active.");
 }
 
 export async function removeAuditionReviewerAction(formData: FormData) {
   const projectId = uuid.parse(formData.get("projectId"));
   const permissionId = uuid.parse(formData.get("permissionId"));
-  const { supabase } = await context(projectId);
+  const { supabase } = await projectManagerContext(projectId);
   const { error } = await supabase.from("audition_reviewer_permissions").delete().eq("id", permissionId).eq("project_id", projectId);
   if (error) redirect(path(projectId, error.message, true));
   redirect(path(projectId, "Audition reviewer access removed."));

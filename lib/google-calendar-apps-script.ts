@@ -34,9 +34,9 @@ export async function getGoogleCalendarBridgeCapabilities() {
   try {
     const result = await request({ action: "calendar_capabilities" });
     const bridgeVersion = Number(result.bridgeVersion ?? 1);
-    return { bridgeVersion, idempotentUpsert: bridgeVersion >= 2 && result.idempotentUpsert === true, calendarChangeReview:bridgeVersion>=3&&result.calendarChangeReview===true };
+    return { bridgeVersion, idempotentUpsert: bridgeVersion >= 2 && result.idempotentUpsert === true, calendarChangeReview:bridgeVersion>=3&&result.calendarChangeReview===true, auditionGuestVisibility:bridgeVersion>=4&&result.auditionGuestVisibility===true };
   } catch {
-    return { bridgeVersion: 1, idempotentUpsert: false, calendarChangeReview:false };
+    return { bridgeVersion: 1, idempotentUpsert: false, calendarChangeReview:false, auditionGuestVisibility:false };
   }
 }
 
@@ -44,7 +44,7 @@ export async function testGoogleCalendarAccess(calendarId:string) {
   return request({action:"test_calendar",calendarId});
 }
 
-export async function upsertGoogleCalendarEvent(input:{calendarId:string;eventId?:string|null;externalKey:string;title:string;description:string;location:string;startsAt:string;endsAt:string;guestEmails:string[];retrySafe?:boolean}) {
+export async function upsertGoogleCalendarEvent(input:{calendarId:string;eventId?:string|null;externalKey:string;title:string;description:string;location:string;startsAt:string;endsAt:string;guestEmails:string[];guestsCanSeeGuests?:boolean;retrySafe?:boolean}) {
   const { retrySafe, ...payload } = input;
   return request({action:"upsert_calendar_event",...payload}, retrySafe ? 3 : 1);
 }

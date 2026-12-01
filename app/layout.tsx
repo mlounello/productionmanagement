@@ -16,10 +16,15 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   const user = await getCurrentUser();
   let hasInternalAccess = false;
+  let hasAuditionAccess = false;
   if (user) {
     const supabase = await createSupabaseServerClient();
-    const { data: role } = await supabase.rpc("get_user_role");
+    const [{ data: role }, { data: auditionAccess }] = await Promise.all([
+      supabase.rpc("get_user_role"),
+      supabase.from("audition_reviewer_permissions").select("id").eq("user_id", user.id).eq("active", true).limit(1).maybeSingle(),
+    ]);
     hasInternalAccess = Boolean(role && role !== "none");
+    hasAuditionAccess = Boolean(auditionAccess);
   }
 
   return (
@@ -44,7 +49,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
           <div className="app-content">
             <header className="site-header">
               {!hasInternalAccess ? (
-                <Link className="brand" href={user ? "/my-profile" : "/"} aria-label="ProdMind home">
+                <Link className="brand" href={hasAuditionAccess ? "/audition-workspaces" : user ? "/my-profile" : "/"} aria-label="ProdMind home">
                   <Image
                     src="/brand/prodmind-horizontal.png"
                     alt="ProdMind — Optimize Your Production"
@@ -55,6 +60,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
                 </Link>
               ) : <span className="site-context">Siena Production Operations</span>}
               <nav aria-label="Account navigation">
+                {hasAuditionAccess ? <Link href="/audition-workspaces">My audition workspaces</Link> : null}
                 {user ? <Link href="/my-profile">My Profile</Link> : null}
                 {user ? (
                   <form action="/logout" className="nav-signout-form" method="post"><button className="nav-signout-button" type="submit">Sign out</button></form>

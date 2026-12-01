@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { getMissingSupabaseEnvVars, hasSupabaseEnv } from "@/lib/config";
 import { requireUser } from "@/lib/auth";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
@@ -61,6 +62,10 @@ export default async function ProjectsPage({
 
   const projects = (data ?? []) as ProjectRow[];
   const appRole = typeof role === "string" ? role : "none";
+  if (!archiveView && appRole === "none") {
+    const { data: auditionAccess } = await supabase.rpc("list_my_audition_workspaces");
+    if (Array.isArray(auditionAccess) && auditionAccess.length) redirect("/audition-workspaces");
+  }
 
   return (
     <div className="page">

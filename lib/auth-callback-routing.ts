@@ -10,5 +10,13 @@ export function shouldNormalizeAuthCallback(pathname: string, hasAuthCallbackPar
 }
 
 export function safeAuthDestination(requested: string | null | undefined, fallback: string) {
-  return requested?.startsWith("/") && !requested.startsWith("//") ? requested : fallback;
+  if (typeof requested !== "string" || !requested.startsWith("/") || requested.startsWith("//") ||
+    /[\\\u0000-\u0020\u007f]/.test(requested)) return fallback;
+  return requested;
+}
+
+export function signInDestination(requested: string | null | undefined) {
+  const next = safeAuthDestination(requested, "/projects");
+  const pathname = new URL(next, "https://prodmind.invalid").pathname;
+  return /^\/(audition-workspaces\/?|projects\/[^/]+\/auditions(?:\/control|\/callbacks)?\/?)$/.test(pathname) ? next : "/projects";
 }

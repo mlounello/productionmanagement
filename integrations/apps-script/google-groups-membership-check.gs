@@ -15,11 +15,11 @@ function doPost(event) {
 
     if (payload.action === 'test_calendar') {
       const calendar = calendarForId_(payload.calendarId);
-      return json_({ ok: true, calendarId: calendar.getId(), calendarName: calendar.getName(), bridgeVersion: 3, idempotentUpsert: true, calendarChangeReview: true });
+      return json_({ ok: true, calendarId: calendar.getId(), calendarName: calendar.getName(), bridgeVersion: 4, idempotentUpsert: true, calendarChangeReview: true, auditionGuestVisibility: true });
     }
 
     if (payload.action === 'calendar_capabilities') {
-      return json_({ ok: true, bridgeVersion: 3, idempotentUpsert: true, calendarChangeReview: true });
+      return json_({ ok: true, bridgeVersion: 4, idempotentUpsert: true, calendarChangeReview: true, auditionGuestVisibility: true });
     }
 
     if (payload.action === 'read_calendar_events') {
@@ -39,12 +39,13 @@ function doPost(event) {
           updatedAt: calendarEvent.getLastUpdated().toISOString()
         };
       });
-      return json_({ ok: true, events: events, bridgeVersion: 3 });
+      return json_({ ok: true, events: events, bridgeVersion: 4 });
     }
 
     if (payload.action === 'upsert_calendar_event') {
       const calendar = calendarForId_(payload.calendarId);
       const guests = normalizeEmails_(payload.guestEmails);
+      const guestsCanSeeGuests = payload.guestsCanSeeGuests === true;
       const startsAt = new Date(payload.startsAt);
       const endsAt = new Date(payload.endsAt);
       const externalKey = String(payload.externalKey || '').trim();
@@ -69,7 +70,7 @@ function doPost(event) {
         calendarEvent = calendar.createEvent(String(payload.title || 'Audition'), startsAt, endsAt, {
           description: description, location: String(payload.location || '')
         });
-        calendarEvent.setGuestsCanInviteOthers(false).setGuestsCanModify(false).setGuestsCanSeeGuests(false);
+        calendarEvent.setGuestsCanInviteOthers(false).setGuestsCanModify(false).setGuestsCanSeeGuests(guestsCanSeeGuests);
         guests.forEach(function(email) { calendarEvent.addGuest(email); });
       } else {
         calendarEvent.setTitle(String(payload.title || 'Audition')).setDescription(description).setLocation(String(payload.location || '')).setTime(startsAt, endsAt);
@@ -77,8 +78,9 @@ function doPost(event) {
         const current = calendarEvent.getGuestList().map(function(guest) { return normalizeEmail_(guest.getEmail()); });
         current.filter(function(email) { return guests.indexOf(email) < 0; }).forEach(function(email) { calendarEvent.removeGuest(email); });
         guests.filter(function(email) { return current.indexOf(email) < 0; }).forEach(function(email) { calendarEvent.addGuest(email); });
+        if (guestsCanSeeGuests) calendarEvent.setGuestsCanSeeGuests(true);
       }
-      return json_({ ok: true, eventId: calendarEvent.getId(), bridgeVersion: 3 });
+      return json_({ ok: true, eventId: calendarEvent.getId(), bridgeVersion: 4 });
     }
 
     if (payload.action === 'delete_calendar_event') {

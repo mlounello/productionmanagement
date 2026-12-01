@@ -18,7 +18,7 @@ test("calendar bridge uses deterministic slot keys before enabling retries", () 
   assert.match(sync, /retrySafe:capabilities\.idempotentUpsert/);
   assert.match(bridge, /calendar_capabilities/);
   assert.match(bridge, /PM_CALENDAR_KEY/);
-  assert.match(bridge, /bridgeVersion: 3/);
+  assert.match(bridge, /bridgeVersion: 4/);
 });
 
 test("calendar edits are staged for explicit approval or denial", () => {

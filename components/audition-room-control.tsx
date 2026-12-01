@@ -27,14 +27,14 @@ const recommendations = [
   ["discuss", "Needs discussion"]
 ] as const;
 
-export function AuditionRoomControl({ projectId, applicants: initial, roles, round="auditions", selectedApplicant }: { projectId: string; applicants: Applicant[]; roles: Role[]; round?:"auditions"|"callbacks"; selectedApplicant?:string }) {
+export function AuditionRoomControl({ projectId, applicants: initial, roles, round="auditions", selectedApplicant, selectedSlot }: { projectId: string; applicants: Applicant[]; roles: Role[]; round?:"auditions"|"callbacks"; selectedApplicant?:string; selectedSlot?:string }) {
   const [applicants, setApplicants] = useState(initial);
   const [saving, setSaving] = useState<Record<string, boolean>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [date, setDate] = useState("");
-  const [slotId, setSlotId] = useState("");
+  const [slotId, setSlotId] = useState(selectedSlot ?? "");
   const [groupId,setGroupId]=useState("");
   const [openApplicant,setOpenApplicant]=useState(selectedApplicant??"");
   const slots = useMemo(() => initial.flatMap((applicant) => applicant.slots), [initial]);
@@ -98,6 +98,10 @@ export function AuditionRoomControl({ projectId, applicants: initial, roles, rou
   }
 
   return <div className="audition-room">
+    {slotId && slotId===selectedSlot ? <div className="form-actions">
+      <p className="muted">{slots.some((slot)=>slot.id===slotId)?"Showing applicants booked for the linked calendar slot.":"No current bookings for this calendar slot."}</p>
+      <button type="button" className="button secondary" onClick={()=>setSlotId("")}>Show full roster</button>
+    </div> : null}
     <div className="audition-room-toolbar">
       <label className="field"><span>Find applicant</span><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Name, email, or audition time"/></label>
       <label className="field"><span>Show</span><select value={filter} onChange={(event) => setFilter(event.target.value)}>

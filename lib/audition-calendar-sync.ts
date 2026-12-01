@@ -1,9 +1,10 @@
-import { ENABLE_GOOGLE_CALENDAR_SYNC } from "@/lib/config";
+import { ENABLE_GOOGLE_CALENDAR_SYNC, SITE_URL } from "@/lib/config";
+import { directorWorkspacePath } from "@/lib/audition-workspace-routing";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { auditionCalendarAggregateStatus } from "@/lib/audition-calendar-status";
 import { deleteGoogleCalendarEvent, getGoogleCalendarBridgeCapabilities, upsertGoogleCalendarEvent } from "@/lib/google-calendar-apps-script";
 
-type SlotRow={id:string;starts_at:string;ends_at:string|null;google_calendar_event_id:string|null;audition_sessions:{title:string;location:string;project_id:string}|null};
+type SlotRow={id:string;starts_at:string;ends_at:string|null;google_calendar_event_id:string|null;audition_sessions:{title:string;location:string;project_id:string;session_type:string}|null};
 const uniqueEmails=(values:string[])=>Array.from(new Set(values.map((value)=>value.trim().toLowerCase()).filter((value)=>value.includes("@"))));
 
 export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[],options:{rediscoverVisibleEvents?:boolean}={}){
@@ -11,14 +12,14 @@ export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[
   if(!ENABLE_GOOGLE_CALENDAR_SYNC)return {status:"skipped" as const,warnings:[] as string[]};
   const uniqueSlotIds=Array.from(new Set(slotIds));
   if(!uniqueSlotIds.length)return {status:"skipped" as const,warnings:[] as string[]};
-  const {data:settings,error:settingsError}=await admin.from("project_google_calendar_settings").select("enabled,calendar_id,invite_directorial_team,additional_guest_emails").eq("project_id",projectId).maybeSingle();
+  const {data:settings,error:settingsError}=await admin.from("project_google_calendar_settings").select("enabled,calendar_id,invite_directorial_team,additional_guest_emails,audition_guests_can_see_guests").eq("project_id",projectId).maybeSingle();
   if(settingsError)throw settingsError;
   if(!settings?.enabled)return {status:"skipped" as const,warnings:[] as string[]};
   const capabilities=await getGoogleCalendarBridgeCapabilities();
   await admin.from("project_google_calendar_settings").update({bridge_version:capabilities.bridgeVersion}).eq("project_id",projectId);
   const [projectResult,slotsResult,directorialResult]=await Promise.all([
     admin.from("projects").select("title").eq("id",projectId).maybeSingle(),
-    admin.from("audition_slots").select("id,starts_at,ends_at,google_calendar_event_id,audition_sessions!inner(title,location,project_id)").in("id",uniqueSlotIds).eq("audition_sessions.project_id",projectId),
+    admin.from("audition_slots").select("id,starts_at,ends_at,google_calendar_event_id,audition_sessions!inner(title,location,project_id,session_type)").in("id",uniqueSlotIds).eq("audition_sessions.project_id",projectId),
     settings.invite_directorial_team?admin.from("role_assignments").select("people(email),project_roles!inner(role_group)").eq("project_id",projectId).eq("project_roles.role_group","directorial_team").not("status","in","(declined,withdrawn)"):Promise.resolve({data:[]})
   ]);
   if(projectResult.error)throw projectResult.error;
@@ -26,7 +27,8 @@ export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[
   if("error" in directorialResult&&directorialResult.error)throw directorialResult.error;
   const project=projectResult.data;const slots=slotsResult.data;const directorial=directorialResult.data;
   const staffEmails=(directorial??[]).map((row)=>String((row.people as unknown as {email?:string}|null)?.email??""));
-  const warnings:string[]=[];
+  const warnings:string[]=settings.audition_guests_can_see_guests&&!capabilities.auditionGuestVisibility
+    ?["Guest lists remain hidden until the Calendar Bridge is updated to version 4."]:[];
   const submissionResults=new Map<string,{failed:string[];synced:boolean}>();
   let successfulSlots=0;
   let failedSlots=0;
@@ -45,7 +47,10 @@ export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[
       }
       const session=slot.audition_sessions;
       const fallbackEnd=new Date(new Date(slot.starts_at).getTime()+5*60_000).toISOString();
-      const result=await upsertGoogleCalendarEvent({calendarId:settings.calendar_id,eventId:options.rediscoverVisibleEvents?null:slot.google_calendar_event_id,externalKey:`audition-slot:${slot.id}`,title:`${project?.title??"Production"} – ${session?.title??"Audition"}`,description:"Audition appointment managed by Production Management. Please contact the production team if you need assistance.",location:session?.location??"",startsAt:slot.starts_at,endsAt:slot.ends_at??fallbackEnd,guestEmails,retrySafe:capabilities.idempotentUpsert});
+      const rosterUrl=new URL(directorWorkspacePath(projectId,session?.session_type==="callback"?"callbacks":"auditions",slot.id),SITE_URL);
+      const description=`Audition appointment managed by Production Management. Please contact the production team if you need assistance.\n\nProduction staff only — view this slot’s roster (sign-in required): ${rosterUrl}`;
+      const guestsCanSeeGuests=capabilities.auditionGuestVisibility&&settings.audition_guests_can_see_guests===true&&Boolean(session)&&session?.session_type!=="callback";
+      const result=await upsertGoogleCalendarEvent({calendarId:settings.calendar_id,eventId:options.rediscoverVisibleEvents?null:slot.google_calendar_event_id,externalKey:`audition-slot:${slot.id}`,title:`${project?.title??"Production"} – ${session?.title??"Audition"}`,description,location:session?.location??"",startsAt:slot.starts_at,endsAt:slot.ends_at??fallbackEnd,guestEmails,guestsCanSeeGuests,retrySafe:capabilities.idempotentUpsert});
       await admin.from("audition_slots").update({google_calendar_event_id:String(result.eventId??slot.google_calendar_event_id??""),google_calendar_sync_status:"synced",google_calendar_sync_error:"",google_calendar_synced_at:new Date().toISOString()}).eq("id",slot.id);
       successfulSlots+=1;
       submissionIds.forEach((id)=>submissionResults.set(id,{failed:submissionResults.get(id)?.failed??[],synced:true}));

@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { GoogleLoginButton } from "@/app/login/google-login-button";
 import Image from "next/image";
 import Link from "next/link";
+import { signInDestination } from "@/lib/auth-callback-routing";
 import {
   allowProductionMagicLinkRequest,
   sendAuthorizedProductionMagicLink,
@@ -32,36 +33,38 @@ async function signIn(formData: FormData) {
   "use server";
 
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const next = signInDestination(String(formData.get("next") ?? ""));
+  const login = `/login?next=${encodeURIComponent(next)}`;
   if (!email) {
-    redirect("/login?error=Email%20is%20required");
+    redirect(`${login}&error=Email%20is%20required`);
   }
 
   const requestHeaders = await headers();
-  const host = requestHeaders.get("x-forwarded-host") ?? requestHeaders.get("host");
-  const protocol = requestHeaders.get("x-forwarded-proto") ?? (host?.includes("localhost") ? "http" : "https");
-  const origin = host ? `${protocol}://${host}` : SITE_URL;
   const clientAddress = requestHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
 
   if (allowProductionMagicLinkRequest(email, clientAddress)) {
     try {
-      await sendAuthorizedProductionMagicLink(email, `${origin.replace(/\/+$/, "")}/auth/callback`);
+      const callback = new URL("/auth/callback", SITE_URL);
+      if (next !== "/projects") callback.searchParams.set("next", next);
+      await sendAuthorizedProductionMagicLink(email, callback.toString());
     } catch (error) {
       console.error("[production-magic-link] Request could not be completed.", safeMagicLinkError(error));
     }
   }
 
-  redirect("/login?sent=true");
+  redirect(`${login}&sent=true`);
 }
 
 export default async function LoginPage({
   searchParams
 }: {
-  searchParams?: Promise<{ error?: string; sent?: string }>;
+  searchParams?: Promise<{ error?: string; sent?: string; next?: string }>;
 }) {
   const params = await searchParams;
+  const next = signInDestination(params?.next);
 
   if (await getCurrentUser()) {
-    redirect("/projects");
+    redirect(next);
   }
 
   return (
@@ -77,7 +80,7 @@ export default async function LoginPage({
         />
         <p className="eyebrow">Siena Production Operations</p>
         <h1>Sign in</h1>
-        <p className="muted">Staff may use a Siena Google account or staff magic link. Production contributors can use the secure profile link sent to the email address stored on their profile, including a personal address.</p>
+        <p className="muted">Sign in with the email address production management used to invite you. If you received a private workspace invitation, open it first to activate your access.</p>
         {!hasSupabaseEnv() ? (
           <div className="panel setup-warning">
             Supabase env vars are not configured yet. Add `.env.local` before signing in.
@@ -85,8 +88,9 @@ export default async function LoginPage({
         ) : null}
         {params?.error ? <p className="setup-warning">{params.error}</p> : null}
         {params?.sent ? <p>If this email has active Production Management access, a sign-in link is on its way.</p> : null}
-        <GoogleLoginButton />
+        <GoogleLoginButton next={next} />
         <form action={signIn} className="form-grid">
+          <input type="hidden" name="next" value={next} />
           <div className="field">
             <label htmlFor="email">Email</label>
             <input id="email" name="email" type="email" autoComplete="email" required />

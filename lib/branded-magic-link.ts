@@ -66,7 +66,11 @@ async function hasStaffAccess(userId: string) {
     .limit(1)
     .maybeSingle();
   if (coreMembership.error) throw coreMembership.error;
-  return Boolean(coreMembership.data);
+  if (coreMembership.data) return true;
+  const reviewer = await admin.from("audition_reviewer_permissions").select("id")
+    .eq("user_id", userId).eq("active", true).limit(1).maybeSingle();
+  if (reviewer.error) throw reviewer.error;
+  return Boolean(reviewer.data);
 }
 
 async function createDirectLink(email: string, redirectTo: string) {

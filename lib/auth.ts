@@ -15,10 +15,10 @@ export async function getCurrentUser() {
   return user;
 }
 
-export async function requireUser() {
+export async function requireUser(next?: string) {
   const user = await getCurrentUser();
   if (!user) {
-    redirect("/login");
+    redirect(next ? `/login?next=${encodeURIComponent(next)}` : "/login");
   }
   return user;
 }
