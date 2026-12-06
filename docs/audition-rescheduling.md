@@ -10,3 +10,9 @@ Apply `202612060100_admin_audition_rescheduling.sql` before deploying the app. U
 6. Verify that a confirmed Gmail failure can be retried from the latest history entry. Uncertain delivery is not retried blindly; first check Siena Sent. A newer schedule makes an older queued notice ineligible for delivery.
 
 Cancelled and checked-in/completed registrations cannot be moved; this workflow is for initial auditions, not callback invitations. Staff can use published, open, upcoming slots after public registration closes. The app does not create a replacement registration or change the configured capacity.
+
+## Remove an empty audition block
+
+After applying `202612060200_retire_audition_blocks.sql` and deploying, open **Auditions → Audition & Callback Blocks**, expand the empty block, and choose **Remove audition block**. Move active applicants out first. If another block automatically books it, or an audition form maps to it, remove that link first.
+
+Removed blocks remain in history but disappear from booking choices. ProdMind removes their linked Google Calendar events; check the old event is gone and the applicant’s new event is still present. Run **Sync all current bookings** and verify the removed event does not come back. If Calendar is temporarily unavailable, try **Retry Calendar cleanup** under **Removed blocks**. This uses the existing Calendar Bridge.

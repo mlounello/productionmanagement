@@ -4,8 +4,44 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { auditionCalendarAggregateStatus } from "@/lib/audition-calendar-status";
 import { deleteGoogleCalendarEvent, getGoogleCalendarBridgeCapabilities, upsertGoogleCalendarEvent } from "@/lib/google-calendar-apps-script";
 
-type SlotRow={id:string;starts_at:string;ends_at:string|null;google_calendar_event_id:string|null;audition_sessions:{title:string;location:string;project_id:string;session_type:string}|null};
+type SlotRow={id:string;starts_at:string;ends_at:string|null;google_calendar_event_id:string|null;audition_sessions:{title:string;location:string;project_id:string;session_type:string;archived_at:string|null}|null};
 const uniqueEmails=(values:string[])=>Array.from(new Set(values.map((value)=>value.trim().toLowerCase()).filter((value)=>value.includes("@"))));
+
+export async function removeRetiredAuditionCalendarEvents(projectId:string,scope:{sessionId:string}|{slotIds:string[]}) {
+  const admin=createSupabaseAdminClient();
+  const query=admin.from("audition_slots").select("id,google_calendar_event_id,audition_sessions!inner(project_id,archived_at)")
+    .eq("audition_sessions.project_id",projectId).not("audition_sessions.archived_at","is",null).not("google_calendar_event_id","is",null);
+  if("slotIds" in scope&&!scope.slotIds.length)return {removed:0,warnings:[] as string[]};
+  const {data:slots,error}=await ("sessionId" in scope?query.eq("session_id",scope.sessionId):query.in("id",scope.slotIds));
+  if(error)throw error;
+  if(!slots?.length)return {removed:0,warnings:[] as string[]};
+  const {data:settings,error:settingsError}=await admin.from("project_google_calendar_settings").select("calendar_id").eq("project_id",projectId).maybeSingle();
+  if(settingsError)throw settingsError;
+  if(!settings?.calendar_id)return {removed:0,warnings:["The original Google Calendar connection is needed to clear old events."]};
+  let removed=0;
+  const warnings:string[]=[];
+  for(const slot of slots){
+    const eventId=String(slot.google_calendar_event_id);
+    try{
+      // Older Calendar imports can reference one event from more than one slot.
+      // Never delete it if a live block still owns a reference.
+      const {data:other,error:lookupError}=await admin.from("audition_slots").select("id,audition_sessions!inner(archived_at)")
+        .eq("google_calendar_event_id",eventId).neq("id",slot.id).is("audition_sessions.archived_at",null).limit(1);
+      if(lookupError)throw lookupError;
+      if(other?.length)throw new Error("An event is still shared with an active block. Check that event before removing it.");
+      await deleteGoogleCalendarEvent(settings.calendar_id,eventId);
+      const {error:clearError}=await admin.from("audition_slots").update({google_calendar_event_id:null,google_calendar_sync_status:"not_synced",google_calendar_sync_error:"",google_calendar_synced_at:new Date().toISOString()})
+        .eq("id",slot.id).eq("google_calendar_event_id",eventId);
+      if(clearError)throw clearError;
+      removed++;
+    }catch(error){
+      const message=error instanceof Error?error.message:"Google Calendar could not be updated.";
+      warnings.push(message);
+      await admin.from("audition_slots").update({google_calendar_sync_status:"failed",google_calendar_sync_error:message}).eq("id",slot.id).eq("google_calendar_event_id",eventId);
+    }
+  }
+  return {removed,warnings:[...new Set(warnings)]};
+}
 
 export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[],options:{rediscoverVisibleEvents?:boolean}={}){
   const admin=createSupabaseAdminClient();
@@ -19,7 +55,7 @@ export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[
   await admin.from("project_google_calendar_settings").update({bridge_version:capabilities.bridgeVersion}).eq("project_id",projectId);
   const [projectResult,slotsResult,directorialResult]=await Promise.all([
     admin.from("projects").select("title").eq("id",projectId).maybeSingle(),
-    admin.from("audition_slots").select("id,starts_at,ends_at,google_calendar_event_id,audition_sessions!inner(title,location,project_id,session_type)").in("id",uniqueSlotIds).eq("audition_sessions.project_id",projectId),
+    admin.from("audition_slots").select("id,starts_at,ends_at,google_calendar_event_id,audition_sessions!inner(title,location,project_id,session_type,archived_at)").in("id",uniqueSlotIds).eq("audition_sessions.project_id",projectId),
     settings.invite_directorial_team?admin.from("role_assignments").select("people(email),project_roles!inner(role_group)").eq("project_id",projectId).eq("project_roles.role_group","directorial_team").not("status","in","(declined,withdrawn)"):Promise.resolve({data:[]})
   ]);
   if(projectResult.error)throw projectResult.error;
@@ -33,6 +69,7 @@ export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[
   let successfulSlots=0;
   let failedSlots=0;
   for(const slot of (slots??[]) as unknown as SlotRow[]){
+    if(slot.audition_sessions?.archived_at)continue;
     let submissionIds:string[]=[];
     try{
       const {data:bookings,error:bookingsError}=await admin.from("audition_submission_slots").select("submission_id,audition_submissions!inner(cancelled_at,applicant_email)").eq("slot_id",slot.id).is("audition_submissions.cancelled_at",null);
@@ -57,6 +94,14 @@ export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[
     }catch(error){failedSlots+=1;const message=error instanceof Error?error.message:"Calendar sync failed.";warnings.push(message);submissionIds.forEach((id)=>{const current=submissionResults.get(id)??{failed:[],synced:false};submissionResults.set(id,{...current,failed:[...current.failed,message]});});await admin.from("audition_slots").update({google_calendar_sync_status:"failed",google_calendar_sync_error:message,google_calendar_synced_at:new Date().toISOString()}).eq("id",slot.id);}
   }
   const syncedAt=new Date().toISOString();
+  // If a block was retired while an upsert was in flight, its just-recorded ID
+  // will be collected here. A later sync only retries cleanup, never upserts it.
+  try{
+    const cleanup=await removeRetiredAuditionCalendarEvents(projectId,{slotIds:uniqueSlotIds});
+    warnings.push(...cleanup.warnings);
+    if(cleanup.warnings.length)failedSlots++;
+    successfulSlots+=cleanup.removed;
+  }catch{warnings.push("Removed audition block calendar cleanup needs attention.");failedSlots++;}
   for(const [submissionId,result] of submissionResults){
     const errors=Array.from(new Set(result.failed));
     await admin.from("audition_submissions").update({google_calendar_sync_status:errors.length?(result.synced?"partial":"failed"):"synced",google_calendar_sync_error:errors.join(" "),google_calendar_synced_at:syncedAt}).eq("id",submissionId);

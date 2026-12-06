@@ -12,7 +12,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sendAuditionAccessInvite } from "@/lib/audition-access-invites";
 import { readGoogleCalendarEvents, testGoogleCalendarAccess } from "@/lib/google-calendar-apps-script";
-import { syncAuditionCalendarSlots, syncAuditionSubmissionCalendar } from "@/lib/audition-calendar-sync";
+import { removeRetiredAuditionCalendarEvents, syncAuditionCalendarSlots, syncAuditionSubmissionCalendar } from "@/lib/audition-calendar-sync";
 import { scheduleAuditionConfirmation } from "@/lib/audition-confirmation";
 import { auditionMaterialsUrl } from "@/lib/audition-confirmation-model";
 import { deliverAuditionRescheduleNotice, recordAuditionRescheduleNoticeFailure } from "@/lib/audition-reschedule-notification";
@@ -70,7 +70,7 @@ async function linkedSessionId(supabase: Awaited<ReturnType<typeof createSupabas
   if (!value) return null;
   const id = uuid.parse(value);
   if (sourceSessionId && id === sourceSessionId) redirect(schedulePath(projectId,"An audition block cannot automatically reserve itself.",true));
-  const { data } = await supabase.from("audition_sessions").select("id, session_type, audition_slots(id)").eq("id", id).eq("project_id", projectId).maybeSingle();
+  const { data } = await supabase.from("audition_sessions").select("id, session_type, audition_slots(id)").eq("id", id).eq("project_id", projectId).is("archived_at",null).maybeSingle();
   if (!data) redirect(schedulePath(projectId,"The linked audition block was not found in this project.",true));
   if (["appointments", "callback"].includes(data.session_type)) redirect(schedulePath(projectId,"The automatically reserved block must be a single group call, workshop, or walk-in block.",true));
   if ((data.audition_slots?.length ?? 0) !== 1) redirect(schedulePath(projectId,"The automatically reserved block must contain exactly one slot.",true));
@@ -167,7 +167,7 @@ export async function checkAuditionCalendarChangesAction(formData:FormData){
   if(Number(settings.bridge_version??1)<3)redirect(calendarPath(projectId,"Republish and test Calendar Bridge v3 before checking for Calendar changes.",true));
   let detected=0;let repaired=0;
   try{
-    const {data:slots,error:slotError}=await admin.from("audition_slots").select("id,starts_at,ends_at,google_calendar_event_id,audition_sessions!inner(project_id)").eq("audition_sessions.project_id",projectId).not("google_calendar_event_id","is",null);
+    const {data:slots,error:slotError}=await admin.from("audition_slots").select("id,starts_at,ends_at,google_calendar_event_id,audition_sessions!inner(project_id,archived_at)").eq("audition_sessions.project_id",projectId).is("audition_sessions.archived_at",null).not("google_calendar_event_id","is",null);
     if(slotError)throw new Error(slotError.message);
     const requested=(slots??[]).filter((slot)=>slot.google_calendar_event_id).map((slot)=>({slotId:String(slot.id),eventId:String(slot.google_calendar_event_id)}));
     const calendarEvents=[] as Awaited<ReturnType<typeof readGoogleCalendarEvents>>;
@@ -385,6 +385,27 @@ export async function updateAuditionSessionAction(formData:FormData){
   const {error:linkError}=await supabase.from("audition_sessions").update({auto_assign_session_id:autoAssignSessionId}).eq("id",sessionId).eq("project_id",projectId);if(linkError)redirect(schedulePath(projectId,linkError.message,true));
   let calendarWarning="";let calendarUpdated=false;const {data:sessionSlots}=await supabase.from("audition_slots").select("id").eq("session_id",sessionId);try{const result=await syncAuditionCalendarSlots(projectId,(sessionSlots??[]).map((slot)=>String(slot.id)));calendarWarning=result.warnings.join(" ");calendarUpdated=result.status==="synced";}catch(error){calendarWarning=error instanceof Error?error.message:"Calendar sync failed.";}
   redirect(schedulePath(projectId,calendarWarning?`Audition block saved, but calendar updates need attention: ${calendarWarning}`:structuralChange?"Audition block updated and its available slots were rebuilt.":calendarUpdated?"Audition block details and calendar invitations were updated.":"Audition block details updated."));
+}
+
+export async function retireAuditionBlockAction(formData:FormData) {
+  const projectId=uuid.parse(formData.get("projectId"));
+  const sessionId=uuid.parse(formData.get("sessionId"));
+  const {supabase}=await context(projectId);
+  const {error}=await supabase.rpc("retire_audition_block",{target_project:projectId,target_session:sessionId});
+  if(error)redirect(schedulePath(projectId,error.message,true));
+  let message:string;
+  let needsAttention=false;
+  try{
+    const result=await removeRetiredAuditionCalendarEvents(projectId,{sessionId});
+    needsAttention=result.warnings.length>0;
+    message=needsAttention
+      ? `The block is removed. Calendar cleanup needs attention: ${result.warnings.join(" ")} Retry cleanup under Removed blocks.`
+      : result.removed ? "Audition block removed and its Google Calendar events cleared." : "Audition block removed. No linked Google Calendar events remain.";
+  }catch{
+    needsAttention=true;
+    message="The block is removed. Google Calendar cleanup could not finish. Retry under Removed blocks.";
+  }
+  redirect(schedulePath(projectId,message,needsAttention));
 }
 
 export async function updateAuditionSubmissionAction(formData: FormData) {

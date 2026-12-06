@@ -28,7 +28,7 @@ export async function DirectorCallbackPanel({ projectId, standalone=false }: { p
   if (!project || !allowed) notFound();
 
   const admin = createSupabaseAdminClient();
-  const { data:sessions, error:sessionError } = await admin.from("audition_sessions").select("id,title,location,starts_at,is_published,audition_slots(id,starts_at)").eq("project_id",projectId).eq("session_type","callback").order("starts_at");
+  const { data:sessions, error:sessionError } = await admin.from("audition_sessions").select("id,title,location,starts_at,is_published,audition_slots(id,starts_at)").eq("project_id",projectId).eq("session_type","callback").is("archived_at",null).order("starts_at");
   const titles = new Map((sessions??[]).map((session)=>[String(session.id),String(session.title)]));
   const slots: AuditionRosterSlot[] = (sessions??[]).flatMap((session)=>
     (session.audition_slots??[]).map((slot)=>({id:slot.id,startsAt:slot.starts_at,title:session.title})));
