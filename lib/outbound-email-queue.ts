@@ -59,6 +59,19 @@ export async function deliverQueuedEmails(options: { jobId?: string; limit?: num
     nextRequestAt = Date.now() + 1100;
     let requestStarted = false;
     try {
+      const reschedulePrefix = "pm-audition-reschedule-";
+      if (job.idempotency_key?.startsWith(reschedulePrefix)) {
+        const { data: current, error: checkError } = await admin.rpc("audition_reschedule_notice_is_current", {
+          event_id: job.idempotency_key.slice(reschedulePrefix.length),
+        });
+        if (checkError) throw new Error("The audition schedule could not be verified before sending.");
+        if (!current) {
+          const message = "The registration or its times changed before this notice could be sent.";
+          await saveResult(job.id, { status: "cancelled", last_error: message });
+          results.push({ id: job.id, status: "cancelled", provider_message_id: null, last_error: message });
+          continue;
+        }
+      }
       const accessToken = await connectedGmailAccessToken();
       if (job.project_id && !projectEmailCanSend(await loadProjectLifecycle(job.project_id), job.created_at)) {
         const message = "Production closed before delivery.";

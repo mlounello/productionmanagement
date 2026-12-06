@@ -38,6 +38,30 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => (
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[character]!);
 
+export type AuditionRescheduleBooking = AuditionBooking & { instructions?: string; session_id: string };
+
+export function auditionRescheduledEmail(input: {
+  to: string; applicantName: string; productionTitle: string;
+  previous: AuditionRescheduleBooking[]; updated: AuditionRescheduleBooking[];
+  manageUrl?: string; materialsUrl?: string;
+}) {
+  const title = input.productionTitle.replace(/[\r\n]+/g, " ").trim() || "Siena Theatre";
+  const rows = (bookings: AuditionRescheduleBooking[], instructions: boolean) => bookings.map((booking) =>
+    `<li><strong>${escapeHtml(booking.title)}</strong><br>${escapeHtml(formatAuditionBookingTime(booking))}${booking.location ? `<br>${escapeHtml(booking.location)}` : ""}${instructions && booking.instructions ? `<br>${escapeHtml(booking.instructions).replace(/\r?\n/g, "<br>")}` : ""}</li>`).join("");
+  const materials = auditionMaterialsUrl(input.materialsUrl ?? "");
+  return {
+    to: input.to,
+    subject: `Audition rescheduled: ${title}`,
+    html: `<h2>Your audition time has changed</h2>
+<p>Hi ${escapeHtml(input.applicantName || "there")},</p>
+<p>Production Management updated your existing audition registration for <strong>${escapeHtml(title)}</strong>. You do not need to register again.</p>
+<h3>Updated schedule</h3><ul>${rows(input.updated, true)}</ul>
+<h3>Previous schedule</h3><ul>${rows(input.previous, false)}</ul>
+${materials ? `<p><a href="${escapeHtml(materials)}">Open audition practice materials</a></p>` : ""}
+${input.manageUrl ? `<p><a href="${escapeHtml(input.manageUrl)}">View your audition registration</a></p><p>This link is private. Please don’t forward it.</p>` : ""}`,
+  };
+}
+
 export function auditionConfirmationEmail(input: {
   to: string;
   applicantName: string;

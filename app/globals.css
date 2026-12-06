@@ -3501,3 +3501,12 @@ a.readiness-main:hover { color: var(--siena-green); }
   .availability-summary-grid { break-inside: avoid; }
   .availability-call-row, .availability-person-row { break-inside: avoid; }
 }
+.audition-reschedule-dialog {
+  width: min(44rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  overflow-y: auto;
+}
+
+.audition-reschedule-dialog::backdrop {
+  background: rgb(0 0 0 / 45%);
+}

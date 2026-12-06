@@ -15,6 +15,7 @@ import { readGoogleCalendarEvents, testGoogleCalendarAccess } from "@/lib/google
 import { syncAuditionCalendarSlots, syncAuditionSubmissionCalendar } from "@/lib/audition-calendar-sync";
 import { scheduleAuditionConfirmation } from "@/lib/audition-confirmation";
 import { auditionMaterialsUrl } from "@/lib/audition-confirmation-model";
+import { deliverAuditionRescheduleNotice, recordAuditionRescheduleNoticeFailure } from "@/lib/audition-reschedule-notification";
 
 const uuid = z.string().uuid();
 const fieldSchema = z.object({
@@ -403,16 +404,65 @@ export async function updateAuditionSubmissionAction(formData: FormData) {
 }
 
 export async function staffMoveAuditionBookingAction(formData:FormData){
-  const projectId=uuid.parse(formData.get("projectId"));const submissionId=uuid.parse(formData.get("submissionId"));const fieldKey=z.string().trim().min(1).max(100).parse(formData.get("fieldKey"));const slotId=uuid.parse(formData.get("slotId"));const {supabase}=await context(projectId);
-  const {data:before}=await supabase.from("audition_submissions").select("audition_submission_slots(slot_id)").eq("id",submissionId).eq("project_id",projectId).is("cancelled_at",null).maybeSingle();
-  if(!before)redirect(`${path(projectId,"The active audition submission was not found.",true)}#review`);
-  const oldSlotIds=((before.audition_submission_slots??[]) as Array<{slot_id:string}>).map((row)=>row.slot_id);
-  const {error}=await supabase.rpc("staff_move_audition_booking",{target_project_id:projectId,target_submission_id:submissionId,target_field_key:fieldKey,target_slot_id:slotId});
-  if(error)redirect(`${path(projectId,error.message,true)}#review`);
-  const {data:after}=await supabase.from("audition_submissions").select("audition_submission_slots(slot_id)").eq("id",submissionId).maybeSingle();
-  const newSlotIds=((after?.audition_submission_slots??[]) as Array<{slot_id:string}>).map((row)=>row.slot_id);
-  let warning="";try{const result=await syncAuditionCalendarSlots(projectId,[...oldSlotIds,...newSlotIds]);warning=result.warnings.join(" ");}catch(syncError){warning=syncError instanceof Error?syncError.message:"Calendar invitations could not be updated.";}
-  redirect(`${path(projectId,warning?`The Production Management booking was moved, but Calendar needs attention: ${warning}`:"The booking was moved and Google Calendar was updated.",Boolean(warning))}#review`);
+  const projectId=uuid.parse(formData.get("projectId"));
+  const submissionId=uuid.parse(formData.get("submissionId"));
+  const {supabase}=await context(projectId);
+  const back=(message:string,error=false)=>`${path(projectId,message,error)}&applicant=${submissionId}#applicant-${submissionId}`;
+  const field=z.string().min(1).max(100).regex(/^[a-z0-9_]+$/);
+  const destinations=[...formData.entries()].filter(([name,value])=>name.startsWith("destination:")&&value);
+  const moves=Object.fromEntries(destinations.flatMap(([name,value])=>{
+    const key=field.safeParse(name.slice("destination:".length));
+    if(!key.success)return [];
+    const from=uuid.safeParse(formData.get(`current:${key.data}`)),to=uuid.safeParse(value);
+    return from.success&&to.success?[[key.data,{from:from.data,to:to.data}]]:[];
+  }));
+  const reason=z.string().trim().max(1000).safeParse(String(formData.get("reason")??""));
+  if(!destinations.length||Object.keys(moves).length!==destinations.length||!reason.success)redirect(back("Choose a valid new time for each change and keep the reason under 1,000 characters.",true));
+  const notify=formData.get("notifyParticipant")==="on";
+  const {data,error}=await supabase.rpc("reschedule_audition_registration",{
+    target_project:projectId,target_submission:submissionId,requested_moves:moves,change_reason:reason.data,
+    allow_over_capacity:formData.get("confirmCapacityOverride")==="on",notify_participant:notify,
+  });
+  if(error||!data)redirect(back(error?.message??"The audition could not be rescheduled.",true));
+  const before=data.before as Array<{field_key:string;slot_id:string}>;
+  const after=data.after as Array<{field_key:string;slot_id:string}>;
+  const oldSlotIds=before.filter(b=>!after.some(a=>a.field_key===b.field_key&&a.slot_id===b.slot_id)).map(b=>b.slot_id);
+  const newSlotIds=after.filter(a=>!before.some(b=>b.field_key===a.field_key&&b.slot_id===a.slot_id)).map(a=>a.slot_id);
+  let calendar=""; let email="";
+  let warning=false;
+  await Promise.all([
+    (async()=>{
+      try{
+        const result=await syncAuditionCalendarSlots(projectId,[...oldSlotIds,...newSlotIds]);
+        if(result.warnings.length||result.status==="partial"||result.status==="failed"){warning=true;calendar="Calendar needs attention; use the calendar repair controls.";}
+        else if(result.status==="synced") calendar="Google Calendar updated.";
+      }catch{warning=true;calendar="Calendar needs attention; use the calendar repair controls.";}
+    })(),
+    (async()=>{
+      if(!notify){email="No ProdMind email requested.";return;}
+      try{
+        const status=await deliverAuditionRescheduleNotice(projectId,submissionId,data.audit_id);
+        email=status==="sent"?"Participant email sent.":status==="queued"||status==="processing"?"Participant email queued.":"Participant email needs attention; see reschedule history.";
+        warning ||= !["sent","queued","processing"].includes(status);
+      }catch{
+        warning=true;email="Participant email could not be sent; see reschedule history to retry.";
+        await recordAuditionRescheduleNoticeFailure(data.audit_id,submissionId).catch(()=>{});
+      }
+    })(),
+  ]);
+  redirect(back(["Audition rescheduled.",calendar,email].filter(Boolean).join(" "),warning));
+}
+
+export async function retryAuditionRescheduleNoticeAction(formData:FormData){
+  const projectId=uuid.parse(formData.get("projectId"));
+  const submissionId=uuid.parse(formData.get("submissionId"));
+  const auditId=uuid.parse(formData.get("auditId"));
+  await context(projectId);
+  let status:string;
+  try{status=await deliverAuditionRescheduleNotice(projectId,submissionId,auditId,true);}
+  catch(error){redirect(`${path(projectId,error instanceof Error?error.message:"Notification could not be retried.",true)}&applicant=${submissionId}#applicant-${submissionId}`);}
+  const pending=["queued","processing"].includes(status);
+  redirect(`${path(projectId,status==="sent"?"Reschedule email sent.":pending?"Reschedule email queued.":"Delivery needs attention. Check the history and Siena Sent before retrying.",!pending&&status!=="sent")}&applicant=${submissionId}#applicant-${submissionId}`);
 }
 
 export async function saveAuditionReviewAction(formData: FormData) {
