@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { parseEasternDateTime } from "@/lib/production-time";
 import { requireUser } from "@/lib/auth";
 import { optionalMusicFields, standardAuditionFields, standardAuditionSections } from "@/lib/auditions";
 import { beginAssignmentOnboarding } from "@/lib/role-acceptance";
@@ -54,7 +55,16 @@ function schedulePath(projectId: string, message?: string, error?: boolean) {
   return `${path(projectId, message, error)}#schedule`;
 }
 
-function easternDate(value:string){const match=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);if(!match)return new Date(value);const base=Date.UTC(Number(match[1]),Number(match[2])-1,Number(match[3]),Number(match[4]),Number(match[5]));const offset=(instant:number)=>{const name=new Intl.DateTimeFormat("en-US",{timeZone:"America/New_York",timeZoneName:"longOffset"}).formatToParts(new Date(instant)).find((part)=>part.type==="timeZoneName")?.value??"GMT-00:00";const parsed=/GMT([+-])(\d{2}):(\d{2})/.exec(name);if(!parsed)return 0;const minutes=Number(parsed[2])*60+Number(parsed[3]);return parsed[1]==="-"?-minutes:minutes;};let result=base-offset(base)*60_000;result=base-offset(result)*60_000;return new Date(result);}
+function auditionDate(value: string, invalidPath: string) {
+  const instant = parseEasternDateTime(value);
+  if (!instant) redirect(invalidPath);
+  return instant;
+}
+
+function optionalAuditionDate(data: FormData, name: string, invalidPath: string) {
+  const value = String(data.get(name) ?? "").trim();
+  return value ? auditionDate(value, invalidPath).toISOString() : null;
+}
 
 async function context(projectId: string) {
   const user = await requireUser();
@@ -282,7 +292,9 @@ export async function updateAuditionFormAction(formData: FormData) {
   const status = z.enum(["draft", "published", "archived"]).parse(formData.get("status"));
   const title = z.string().trim().min(1).max(200).parse(formData.get("title"));
   const description = z.string().trim().max(5000).parse(formData.get("description"));
-  const closesAt = String(formData.get("closesAt") ?? "").trim();
+  const closesAtInput = String(formData.get("closesAt") ?? "").trim();
+  const closesAt = parseEasternDateTime(closesAtInput);
+  if (closesAtInput && !closesAt) redirect(path(projectId, "Enter a valid registration deadline in Eastern time.", true));
   const revision = z.string().datetime({ offset: true }).safeParse(formData.get("revision"));
   if (!revision.success) redirect(path(projectId, "Reload the form before changing its status.", true));
   const { data, error } = await supabase.from("audition_forms").update({
@@ -290,7 +302,7 @@ export async function updateAuditionFormAction(formData: FormData) {
     description,
     status,
     published_at: status === "published" ? new Date().toISOString() : null,
-    closes_at: closesAt ? new Date(closesAt).toISOString() : null,
+    closes_at: closesAt?.toISOString() ?? null,
     allow_reschedule: formData.get("allowReschedule") === "on",
     allow_cancel: formData.get("allowCancel") === "on"
   }).eq("id", formId).eq("project_id", projectId).eq("updated_at", revision.data).select("id").maybeSingle();
@@ -327,8 +339,6 @@ export async function createAuditionSessionAction(formData: FormData) {
   const { supabase } = await context(projectId);
   const title = z.string().trim().min(1).max(200).parse(formData.get("title"));
   const location = z.string().trim().max(200).parse(formData.get("location"));
-  const startsAt = easternDate(z.string().min(1).parse(formData.get("startsAt")));
-  const endsAt = easternDate(z.string().min(1).parse(formData.get("endsAt")));
   const interval = z.coerce.number().int().min(1).max(240).parse(formData.get("intervalMinutes"));
   const capacity = z.coerce.number().int().min(1).max(500).parse(formData.get("capacity"));
   const sessionType = z.enum(["appointments", "group_call", "workshop", "walk_in", "callback"]).parse(formData.get("sessionType"));
@@ -336,6 +346,9 @@ export async function createAuditionSessionAction(formData: FormData) {
   const saveBack=(message:string,error=false)=>inDirector
     ? `/projects/${projectId}/auditions/control?${new URLSearchParams({step:"invitations",[error?"error":"success"]:message})}`
     : schedulePath(projectId,message,error);
+  const invalidTime = saveBack("Choose a valid date and time in Eastern time.", true);
+  const startsAt = auditionDate(String(formData.get("startsAt") ?? ""), invalidTime);
+  const endsAt = auditionDate(String(formData.get("endsAt") ?? ""), invalidTime);
   if(inDirector&&sessionType!=="callback")redirect(saveBack("This step only schedules callbacks.",true));
   const individualCallbacks=inDirector&&formData.get("callbackFormat")==="individual";
   if(sessionType==="appointments"&&capacity>1&&formData.get("allowMultipleAppointmentBookings")!=="on")redirect(schedulePath(projectId,"Generated appointments allow one applicant per time by default. Confirm that this block intentionally allows multiple people at the same appointment before saving a higher capacity.",true));
@@ -350,10 +363,10 @@ export async function createAuditionSessionAction(formData: FormData) {
     project_id: projectId, title, location, starts_at: startsAt.toISOString(), ends_at: endsAt.toISOString(), booking_category:bookingCategory,auto_assign_session_id:autoAssignSessionId,
     interval_minutes: interval, slots_per_interval: capacity, capacity, session_type: sessionType, booking_mode: bookingMode,
     instructions: String(formData.get("instructions") ?? ""), is_published: formData.get("isPublished") === "on"
-    ,booking_opens_at: String(formData.get("bookingOpensAt") ?? "") ? easternDate(String(formData.get("bookingOpensAt"))).toISOString() : null
-    ,booking_closes_at: String(formData.get("bookingClosesAt") ?? "") ? easternDate(String(formData.get("bookingClosesAt"))).toISOString() : null
-    ,reschedule_deadline: String(formData.get("rescheduleDeadline") ?? "") ? easternDate(String(formData.get("rescheduleDeadline"))).toISOString() : null
-    ,cancel_deadline: String(formData.get("cancelDeadline") ?? "") ? easternDate(String(formData.get("cancelDeadline"))).toISOString() : null
+    ,booking_opens_at: optionalAuditionDate(formData, "bookingOpensAt", invalidTime)
+    ,booking_closes_at: optionalAuditionDate(formData, "bookingClosesAt", invalidTime)
+    ,reschedule_deadline: optionalAuditionDate(formData, "rescheduleDeadline", invalidTime)
+    ,cancel_deadline: optionalAuditionDate(formData, "cancelDeadline", invalidTime)
   }).select("id").single();
   if (error || !session) redirect(saveBack(error?.message ?? "Could not create session.", true));
   const rows: Array<Record<string, unknown>> = [];
@@ -375,12 +388,16 @@ export async function createAuditionSessionAction(formData: FormData) {
 
 export async function updateAuditionSessionAction(formData:FormData){
   const projectId=uuid.parse(formData.get("projectId"));const sessionId=uuid.parse(formData.get("sessionId"));const {supabase}=await context(projectId);
-  const title=z.string().trim().min(1).max(200).parse(formData.get("title"));const location=z.string().trim().max(200).parse(formData.get("location"));const startsAt=easternDate(z.string().min(1).parse(formData.get("startsAt")));const endsAt=easternDate(z.string().min(1).parse(formData.get("endsAt")));if(!(endsAt>startsAt))redirect(schedulePath(projectId,"Session end must be after its start.",true));
+  const title=z.string().trim().min(1).max(200).parse(formData.get("title"));const location=z.string().trim().max(200).parse(formData.get("location"));const invalidTime = schedulePath(projectId, "Choose a valid date and time in Eastern time.", true);
+  const startsAt = auditionDate(String(formData.get("startsAt") ?? ""), invalidTime);
+  const endsAt = auditionDate(String(formData.get("endsAt") ?? ""), invalidTime);
+  if(!(endsAt>startsAt))redirect(schedulePath(projectId,"Session end must be after its start.",true));
   const interval=z.coerce.number().int().min(1).max(240).parse(formData.get("intervalMinutes"));const capacity=z.coerce.number().int().min(1).max(500).parse(formData.get("capacity"));const sessionType=z.enum(["appointments","group_call","workshop","walk_in","callback"]).parse(formData.get("sessionType"));if(sessionType==="appointments"&&capacity>1&&formData.get("allowMultipleAppointmentBookings")!=="on")redirect(schedulePath(projectId,"Generated appointments allow one applicant per time by default. Confirm that this block intentionally allows multiple people at the same appointment before saving a higher capacity.",true));const bookingMode=z.enum(["self_book","staff_assigned","walk_in"]).parse(formData.get("bookingMode"));const bookingCategory=z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/).parse(String(formData.get("bookingCategory")??"general").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,""));
   const autoAssignSessionId=await linkedSessionId(supabase,projectId,formData.get("autoAssignSessionId"),sessionId);
   const {data:current,error:currentError}=await supabase.from("audition_sessions").select("id,starts_at,ends_at,interval_minutes,capacity,session_type,booking_mode,booking_category").eq("id",sessionId).eq("project_id",projectId).maybeSingle();if(currentError||!current)redirect(schedulePath(projectId,currentError?.message??"Audition block not found.",true));
   const structuralChange=new Date(current.starts_at).getTime()!==startsAt.getTime()||new Date(current.ends_at).getTime()!==endsAt.getTime()||Number(current.interval_minutes)!==interval||Number(current.capacity)!==capacity||current.session_type!==sessionType||current.booking_mode!==bookingMode||current.booking_category!==bookingCategory;
-  const dateValue=(name:string)=>String(formData.get(name)??"")?easternDate(String(formData.get(name))).toISOString():"";const update={title,location,starts_at:startsAt.toISOString(),ends_at:endsAt.toISOString(),booking_category:bookingCategory,auto_assign_session_id:autoAssignSessionId,interval_minutes:interval,capacity,session_type:sessionType,booking_mode:bookingMode,instructions:z.string().trim().max(4000).parse(formData.get("instructions")),is_published:formData.get("isPublished")==="on",booking_opens_at:dateValue("bookingOpensAt"),booking_closes_at:dateValue("bookingClosesAt"),reschedule_deadline:dateValue("rescheduleDeadline"),cancel_deadline:dateValue("cancelDeadline")};const rows:Array<Record<string,unknown>>=[];if(structuralChange){if(sessionType==="appointments"){for(let cursor=startsAt.getTime();cursor<endsAt.getTime();cursor+=interval*60_000){const slotEnd=Math.min(cursor+interval*60_000,endsAt.getTime());rows.push({starts_at:new Date(cursor).toISOString(),ends_at:new Date(slotEnd).toISOString(),capacity,slot_type:capacity===1?"individual":"group",self_bookable:bookingMode==="self_book"});}}else rows.push({starts_at:startsAt.toISOString(),ends_at:endsAt.toISOString(),capacity,slot_type:sessionType,self_bookable:bookingMode==="self_book"});}
+  const dateValue = (name: string) => optionalAuditionDate(formData, name, invalidTime) ?? "";
+  const update={title,location,starts_at:startsAt.toISOString(),ends_at:endsAt.toISOString(),booking_category:bookingCategory,auto_assign_session_id:autoAssignSessionId,interval_minutes:interval,capacity,session_type:sessionType,booking_mode:bookingMode,instructions:z.string().trim().max(4000).parse(formData.get("instructions")),is_published:formData.get("isPublished")==="on",booking_opens_at:dateValue("bookingOpensAt"),booking_closes_at:dateValue("bookingClosesAt"),reschedule_deadline:dateValue("rescheduleDeadline"),cancel_deadline:dateValue("cancelDeadline")};const rows:Array<Record<string,unknown>>=[];if(structuralChange){if(sessionType==="appointments"){for(let cursor=startsAt.getTime();cursor<endsAt.getTime();cursor+=interval*60_000){const slotEnd=Math.min(cursor+interval*60_000,endsAt.getTime());rows.push({starts_at:new Date(cursor).toISOString(),ends_at:new Date(slotEnd).toISOString(),capacity,slot_type:capacity===1?"individual":"group",self_bookable:bookingMode==="self_book"});}}else rows.push({starts_at:startsAt.toISOString(),ends_at:endsAt.toISOString(),capacity,slot_type:sessionType,self_bookable:bookingMode==="self_book"});}
   const {error:updateError}=await supabase.rpc("update_audition_session_block",{target_project_id:projectId,target_session_id:sessionId,session_payload:update,slot_payload:rows,rebuild_slots:structuralChange});if(updateError)redirect(schedulePath(projectId,updateError.message.includes("already has applicant bookings")?"This block already has applicant bookings. You can still edit its title, location, instructions, deadlines, and visibility, but its times, format, category, interval, booking mode, and capacity are locked to protect those bookings.":updateError.message,true));
   const {error:linkError}=await supabase.from("audition_sessions").update({auto_assign_session_id:autoAssignSessionId}).eq("id",sessionId).eq("project_id",projectId);if(linkError)redirect(schedulePath(projectId,linkError.message,true));
   let calendarWarning="";let calendarUpdated=false;const {data:sessionSlots}=await supabase.from("audition_slots").select("id").eq("session_id",sessionId);try{const result=await syncAuditionCalendarSlots(projectId,(sessionSlots??[]).map((slot)=>String(slot.id)));calendarWarning=result.warnings.join(" ");calendarUpdated=result.status==="synced";}catch(error){calendarWarning=error instanceof Error?error.message:"Calendar sync failed.";}
@@ -412,11 +429,12 @@ export async function updateAuditionSubmissionAction(formData: FormData) {
   const projectId = uuid.parse(formData.get("projectId"));
   const submissionId = uuid.parse(formData.get("submissionId"));
   const { supabase } = await context(projectId);
+  const invalidTime = path(projectId, "Choose a valid date and time in Eastern time.", true);
   const { error } = await supabase.from("audition_submissions").update({
     audition_status: z.enum(["registered", "checked_in", "auditioned", "no_show", "cancelled"]).parse(formData.get("auditionStatus")),
     private_notes: z.string().trim().max(10000).parse(formData.get("privateNotes")),
-    scheduled_starts_at: String(formData.get("scheduledStartsAt") ?? "") ? easternDate(String(formData.get("scheduledStartsAt"))).toISOString() : null,
-    scheduled_ends_at: String(formData.get("scheduledEndsAt") ?? "") ? easternDate(String(formData.get("scheduledEndsAt"))).toISOString() : null,
+    scheduled_starts_at: optionalAuditionDate(formData, "scheduledStartsAt", invalidTime),
+    scheduled_ends_at: optionalAuditionDate(formData, "scheduledEndsAt", invalidTime),
     schedule_notes: z.string().trim().max(2000).parse(formData.get("scheduleNotes")),
     checked_in_at: formData.get("auditionStatus") === "checked_in" ? new Date().toISOString() : null
   }).eq("id", submissionId).eq("project_id", projectId);

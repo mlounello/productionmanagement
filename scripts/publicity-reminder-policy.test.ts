@@ -21,6 +21,12 @@ const submission = {
   lastReminderSentAt: null
 };
 
+test("the due-date override starts at midnight Eastern", () => {
+  const recentlyReminded = { ...submission, lastReminderSentAt: "2026-08-14T20:00:00Z" };
+  assert.equal(publicityReminderDecision(settings, recentlyReminded, new Date("2026-08-15T03:59:59Z")).reason, "sent_recently");
+  assert.equal(publicityReminderDecision(settings, recentlyReminded, new Date("2026-08-15T04:00:00Z")).reason, "eligible_due_date");
+});
+
 test("sends an initial reminder for incomplete publicity", () => {
   const decision = publicityReminderDecision(settings, submission, new Date("2026-08-01T13:00:00Z"));
   assert.equal(decision.eligible, true);

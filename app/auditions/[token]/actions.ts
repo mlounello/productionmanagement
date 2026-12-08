@@ -141,6 +141,9 @@ export async function submitAuditionAction(formData: FormData): Promise<Audition
     if (error?.code === "23505" && error.message.includes("active audition submission already exists")) {
       return { ok: false, error: "An audition form has already been submitted with this email address. Contact production staff if you need to correct or replace it." };
     }
+    if (error?.code === "P0001" && error.message === "Audition form is unavailable.") {
+      return { ok: false, error: "This audition form is no longer accepting signups. Your audition was not booked. Contact the production team for help." };
+    }
     return {ok:false,error:error?.message ?? "Could not submit audition form."};
   }
   const result = data as { submission_id: string; access_token: string };

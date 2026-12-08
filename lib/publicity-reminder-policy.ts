@@ -1,3 +1,6 @@
+// @ts-expect-error Node’s built-in TypeScript loader requires the extension.
+import { easternDateTimeInput } from "./production-time.ts";
+
 export type PublicityReminderSettings = {
   remindersEnabled: boolean;
   automationEnabled: boolean;
@@ -34,12 +37,6 @@ export type PublicityReminderDecision = {
   dueDateReminder: boolean;
 };
 
-function dateAtUtcMidnight(value: string | null) {
-  if (!value) return null;
-  const parsed = Date.parse(`${value.slice(0, 10)}T00:00:00Z`);
-  return Number.isFinite(parsed) ? parsed : null;
-}
-
 export function publicityOutstandingItems(submission: PublicityReminderSubmission) {
   return [
     !submission.bio.trim() ? "show-specific bio" : null,
@@ -74,8 +71,8 @@ export function publicityReminderDecision(
   if (submission.playbillStatus === "locked") return { ...base, eligible: false, reason: "locked" };
   if (!outstanding.length) return { ...base, eligible: false, reason: "complete" };
 
-  const dueAt = dateAtUtcMidnight(dueOn);
-  const dueDateReminder = Boolean(settings.sendLastDay && dueAt !== null && now.getTime() >= dueAt);
+  const today = easternDateTimeInput(now).slice(0, 10);
+  const dueDateReminder = Boolean(settings.sendLastDay && dueOn && today >= dueOn);
   if (dueDateReminder) {
     return { ...base, dueDateReminder: true, eligible: true, reason: "eligible_due_date" };
   }

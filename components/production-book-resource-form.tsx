@@ -1,0 +1,48 @@
+import { createResourceAction } from "@/app/projects/[projectId]/production-book/actions";
+
+type Option = {id:string;name:string};
+type Resource = {
+  id:string;name:string;url:string;description:string;category:string;sort_order:number;active:boolean;
+  audience_ids:string[];person_ids:string[];department:string;
+};
+
+export function ProductionBookResourceForm({projectId,audiences,people,departments,resource}: {
+  projectId:string;audiences:Option[];people:Option[];departments:string[];resource?:Resource;
+}) {
+  return <form action={createResourceAction} className="stacked-form">
+    <input type="hidden" name="projectId" value={projectId}/>
+    {resource && <input type="hidden" name="id" value={resource.id}/>}
+    <div className="form-row">
+      <label className="field"><span>Name</span><input name="name" required maxLength={180} defaultValue={resource?.name}/></label>
+      <label className="field"><span>URL</span><input type="url" name="url" required defaultValue={resource?.url}/></label>
+    </div>
+    <div className="form-row">
+      <label className="field"><span>Category</span><input name="category" required maxLength={80} defaultValue={resource?.category ?? "General"}/></label>
+      <label className="field"><span>Display order</span><input type="number" min={0} max={9999} name="sortOrder" defaultValue={resource?.sort_order ?? 0}/></label>
+    </div>
+    <label className="field"><span>Description</span><textarea name="description" rows={2} maxLength={2000} defaultValue={resource?.description}/></label>
+    <details open={Boolean(resource?.audience_ids.length || resource?.person_ids.length || resource?.department) || undefined}>
+      <summary>Limit who can see this link</summary>
+      <fieldset><legend>Audiences</legend>
+        {audiences.map(audience=><label className="checkline" key={audience.id}>
+          <input type="checkbox" name="audienceId" value={audience.id} defaultChecked={resource?.audience_ids.includes(audience.id)}/>{audience.name}
+        </label>)}
+      </fieldset>
+      <label className="field"><span>Department</span><select name="department" defaultValue={resource?.department ?? ""}>
+        <option value="">All departments</option>
+        {departments.map(department=><option key={department}>{department}</option>)}
+        {resource?.department && !departments.includes(resource.department) && <option>{resource.department}</option>}
+      </select></label>
+      {people.length>0 && <fieldset><legend>Specific people</legend>
+        <div className="book-recipient-list">
+          {people.map(person=><label className="checkline" key={person.id}>
+            <input type="checkbox" name="resourcePersonId" value={person.id} defaultChecked={resource?.person_ids.includes(person.id)}/>{person.name}
+          </label>)}
+        </div>
+      </fieldset>}
+      <p className="muted">Leave all fields empty to share with everyone who can view Resources. When you choose multiple restrictions, a person needs to match each one.</p>
+    </details>
+    {resource && <label className="checkline"><input type="checkbox" name="active" defaultChecked={resource.active}/>Active resource</label>}
+    <button>{resource ? "Save resource" : "Add resource"}</button>
+  </form>;
+}

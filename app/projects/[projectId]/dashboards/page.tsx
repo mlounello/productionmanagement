@@ -17,7 +17,7 @@ type PublicityRow = { status: string; playbill_sync_status: string; bio_required
 
 function formatDate(value: string | null) {
   if (!value) return "Unscheduled";
-  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" }).format(new Date(value));
+  return new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }).format(new Date(value));
 }
 
 function moduleTitle(key: DashboardLayoutItem["key"]) {

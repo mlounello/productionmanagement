@@ -1,5 +1,6 @@
 "use client";
 
+import { easternDateTimeInput } from "@/lib/production-time";
 import { useMemo, useState } from "react";
 import { shortTime } from "@/lib/rehearsal-conflicts";
 import type { CompanyAvailabilityCall, CompanyAvailabilityEntry, CompanyAvailabilityPerson, CompanyAvailabilityStatus } from "@/lib/company-availability";
@@ -28,7 +29,7 @@ function counts(people: CompanyAvailabilityEntry[]) {
 }
 
 export function CompanyAvailabilityViewer({ calls, people }: { calls: CompanyAvailabilityCall[]; people: CompanyAvailabilityPerson[] }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = easternDateTimeInput(new Date()).slice(0, 10);
   const firstRelevant = calls.find((call) => call.date >= today)?.date ?? calls[0]?.date ?? today;
   const [month, setMonth] = useState(firstRelevant.slice(0, 7));
   const [view, setView] = useState<"calendar" | "calls" | "people">("calendar");

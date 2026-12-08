@@ -14,7 +14,7 @@ function complete(value:unknown){return Boolean(String(value??"").trim());}
 
 export async function loadProjectReadiness(projectId:string,roleGroups:string[],guestArtistCount:number):Promise<ProjectReadiness>{
   const supabase=await createSupabaseServerClient();
-  const [{data:groupSettings},{data:acceptance},{data:publicity},{data:templates},{data:playbillLink},{data:setupRow},{data:waivers},{data:calendarSettings},{data:conflictWindows},{data:conflictCalendar}]=await Promise.all([
+  const [{data:groupSettings},{data:acceptance},{data:publicity},{data:templates},{data:playbillLink},{data:setupRow},{data:waivers},{data:calendarSettings},{data:conflictWindows},{data:conflictCalendar},{data:bookProject}]=await Promise.all([
     supabase.from("project_role_group_google_settings").select("role_group,active_google_group_email,google_group_sync_enabled,welcome_email_enabled,welcome_email_template_id,role_acceptance_email_template_id,propared_role_group_link").eq("project_id",projectId),
     supabase.from("project_role_acceptance_settings").select("auto_send,rehearsal_schedule,tech_schedule,performance_schedule,cast_credit_options,crew_credit_options").eq("project_id",projectId).maybeSingle(),
     supabase.from("project_publicity_settings").select("bio_due_on,headshot_due_on,reminders_enabled,reminder_automation_enabled,reminder_cadence_days,reminder_send_last_day,bio_character_limit").eq("project_id",projectId).maybeSingle(),
@@ -24,11 +24,12 @@ export async function loadProjectReadiness(projectId:string,roleGroups:string[],
     supabase.from("project_readiness_waivers").select("item_id,reason").eq("project_id",projectId),
     supabase.from("project_google_calendar_settings").select("enabled,calendar_id,invite_directorial_team,additional_guest_emails,last_tested_at,last_error").eq("project_id",projectId).maybeSingle(),
     supabase.from("project_conflict_windows").select("id").eq("project_id",projectId).eq("active",true),
-    supabase.from("project_conflict_calendars").select("starts_on,ends_on").eq("project_id",projectId).maybeSingle()
+    supabase.from("project_conflict_calendars").select("starts_on,ends_on").eq("project_id",projectId).maybeSingle(),
+    supabase.from("projects").select("production_book_onboarding").eq("id",projectId).maybeSingle(),
   ]);
   const setup=setupRow as SetupPreferences|null;
   const choice=(key:keyof Omit<SetupPreferences,"setup_status"|"selected_role_groups">)=>setup?Boolean(setup[key]):true;
-  const usesRoleAcceptance=choice("uses_role_acceptance"),usesGoogleGroups=choice("uses_google_groups"),usesPropared=choice("uses_propared"),usesPlaybill=choice("uses_playbill"),usesPublicity=choice("uses_publicity"),usesAuditions=choice("uses_auditions"),usesBudget=choice("uses_budget");
+  const usesRoleAcceptance=choice("uses_role_acceptance"),usesGoogleGroups=choice("uses_google_groups"),usesPropared=!bookProject?.production_book_onboarding&&choice("uses_propared"),usesPlaybill=choice("uses_playbill"),usesPublicity=choice("uses_publicity"),usesAuditions=choice("uses_auditions"),usesBudget=choice("uses_budget");
   const configuredGroups=setup?.selected_role_groups?.length?setup.selected_role_groups:roleGroups;
   const castAcceptanceNeeded=configuredGroups.includes("cast");
   const crewAcceptanceNeeded=configuredGroups.some((group)=>group!=="cast");

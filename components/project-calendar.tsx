@@ -7,6 +7,7 @@ import type { DateSelectArg, EventClickArg } from "@fullcalendar/core";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import interactionPlugin, { type DateClickArg } from "@fullcalendar/interaction";
 import timeGridPlugin from "@fullcalendar/timegrid";
+import { easternDateTimeInput, parseEasternDateTime } from "@/lib/production-time";
 import {
   createCalendarItemAction,
   deleteCalendarItemAction,
@@ -64,50 +65,13 @@ function pad(value: number) {
   return String(value).padStart(2, "0");
 }
 
-function toDateTimeLocal(value: Date | string | null) {
-  if (!value) {
-    return "";
-  }
-
-  const date = typeof value === "string" ? new Date(value) : value;
-  if (Number.isNaN(date.getTime())) {
-    return "";
-  }
-
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(
-    date.getMinutes()
-  )}`;
-}
-
 function dateStringToDateTimeLocal(value: string, hour = 9) {
   return `${value}T${pad(hour)}:00`;
 }
 
 function defaultEnd(startValue: string) {
-  const start = new Date(startValue);
-  if (Number.isNaN(start.getTime())) {
-    return "";
-  }
-
-  return toDateTimeLocal(new Date(start.getTime() + 60 * 60 * 1000));
-}
-
-function localDateTimeToIso(value: FormDataEntryValue | null) {
-  if (typeof value !== "string" || !value.trim()) {
-    return "";
-  }
-
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toISOString();
-}
-
-function normalizeDateTimeFields(formData: FormData) {
-  for (const field of ["startsAt", "endsAt", "dueAt"]) {
-    const value = localDateTimeToIso(formData.get(field));
-    if (value) {
-      formData.set(field, value);
-    }
-  }
+  const start = parseEasternDateTime(startValue);
+  return start ? easternDateTimeInput(new Date(start.getTime() + 60 * 60 * 1000)) : "";
 }
 
 function eventStart(item: ProjectCalendarItem) {
@@ -148,7 +112,7 @@ export function ProjectCalendar({
     () =>
       items
         .map((item) => {
-          const start = eventStart(item);
+          const start = easternDateTimeInput(eventStart(item));
           if (!start) {
             return null;
           }
@@ -161,8 +125,8 @@ export function ProjectCalendar({
           return {
             id: item.id,
             title: item.title,
-            start,
-            end: eventEnd(item) ?? start,
+            start: `${start}Z`,
+            end: `${easternDateTimeInput(eventEnd(item)) || start}Z`,
             allDay: item.all_day,
             classNames: classes,
             extendedProps: { itemId: item.id }
@@ -179,13 +143,13 @@ export function ProjectCalendar({
   }
 
   function handleDateClick(info: DateClickArg) {
-    const startsAt = info.allDay ? dateStringToDateTimeLocal(info.dateStr) : toDateTimeLocal(info.date);
+    const startsAt = info.allDay ? dateStringToDateTimeLocal(info.dateStr) : info.dateStr.slice(0, 16);
     openCreate(startsAt, defaultEnd(startsAt), info.allDay);
   }
 
   function handleSelect(info: DateSelectArg) {
-    const startsAt = info.allDay ? dateStringToDateTimeLocal(info.startStr) : toDateTimeLocal(info.start);
-    const endsAt = info.allDay ? defaultEnd(startsAt) : toDateTimeLocal(info.end);
+    const startsAt = info.allDay ? dateStringToDateTimeLocal(info.startStr) : info.startStr.slice(0, 16);
+    const endsAt = info.allDay ? defaultEnd(startsAt) : info.endStr.slice(0, 16);
     openCreate(startsAt, endsAt, info.allDay);
   }
 
@@ -204,7 +168,6 @@ export function ProjectCalendar({
   async function submitForm(formData: FormData) {
     setSaving(true);
     try {
-      normalizeDateTimeFields(formData);
       if (draft?.mode === "edit") {
         await updateCalendarItemAction(formData);
       } else {
@@ -237,9 +200,9 @@ export function ProjectCalendar({
 
   const editingItem = draft?.mode === "edit" ? draft.item : null;
   const createDraft = draft?.mode === "create" ? draft : null;
-  const startsAt = editingItem ? toDateTimeLocal(editingItem.starts_at ?? editingItem.due_at) : createDraft?.startsAt ?? "";
-  const endsAt = editingItem ? toDateTimeLocal(editingItem.ends_at) : createDraft?.endsAt ?? "";
-  const dueAt = editingItem ? toDateTimeLocal(editingItem.due_at) : "";
+  const startsAt = editingItem ? easternDateTimeInput(editingItem.starts_at ?? editingItem.due_at) : createDraft?.startsAt ?? "";
+  const endsAt = editingItem ? easternDateTimeInput(editingItem.ends_at) : createDraft?.endsAt ?? "";
+  const dueAt = editingItem ? easternDateTimeInput(editingItem.due_at) : "";
   const allDay = editingItem ? editingItem.all_day : createDraft?.allDay ?? false;
   const selectedTimelineGroupId = timelineMode;
 
@@ -249,7 +212,7 @@ export function ProjectCalendar({
         <div>
           <p className="eyebrow">Production Calendar</p>
           <h2>Calendar</h2>
-          <p className="muted">Click a day, select a time range, or open an event to manage project calendar items.</p>
+          <p className="muted">All times are Eastern. Click a day, select a time range, or open an event to edit it.</p>
         </div>
       </div>
       <FullCalendar
@@ -265,6 +228,9 @@ export function ProjectCalendar({
         }}
         height="auto"
         initialView="dayGridMonth"
+        // The grid receives Eastern clock values using the same UTC projection as the Production Book calendar.
+        timeZone="UTC"
+        now={() => `${easternDateTimeInput(new Date())}Z`}
         plugins={[dayGridPlugin, timeGridPlugin, interactionPlugin]}
         selectable
         select={handleSelect}
@@ -320,16 +286,16 @@ export function ProjectCalendar({
               </label>
               <div className="form-row">
                 <div className="field">
-                  <label htmlFor="eventStartsAt">Start</label>
+                  <label htmlFor="eventStartsAt">Start (Eastern)</label>
                   <input id="eventStartsAt" name="startsAt" type="datetime-local" defaultValue={startsAt} />
                 </div>
                 <div className="field">
-                  <label htmlFor="eventEndsAt">End</label>
+                  <label htmlFor="eventEndsAt">End (Eastern)</label>
                   <input id="eventEndsAt" name="endsAt" type="datetime-local" defaultValue={endsAt} />
                 </div>
               </div>
               <div className="field">
-                <label htmlFor="eventDueAt">Due</label>
+                <label htmlFor="eventDueAt">Due (Eastern)</label>
                 <input id="eventDueAt" name="dueAt" type="datetime-local" defaultValue={dueAt} />
               </div>
               <div className="form-row">

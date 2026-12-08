@@ -9,6 +9,7 @@ import {
   shouldHoldAutomaticWelcome,
 } from "@/lib/google-group-welcome-policy";
 import { formatRoleGroupWelcomeEmail } from "@/lib/role-group-welcome-email";
+import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 type Client = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 type Context = {
@@ -16,6 +17,12 @@ type Context = {
   projectTitle: string; roleName: string; roleGroup: string; automationSkipped: boolean; automationSkipReason: string;
   welcomeStatus: string; onboardingChecklist: Record<string, unknown>;
 };
+
+async function usesNativeBookOnboarding(projectId: string) {
+  const { data } = await createSupabaseAdminClient().from("projects").select("production_book_onboarding")
+    .eq("id",projectId).maybeSingle();
+  return Boolean(data?.production_book_onboarding);
+}
 
 async function assignmentContext(supabase: Client, projectId: string, assignmentId: string): Promise<Context> {
   const { data, error } = await supabase.from("role_assignments").select("id, project_id, person_id, google_automation_skipped, google_automation_skip_reason, welcome_email_status, onboarding_checklist, project_roles(name, role_group), people(full_name, preferred_name, email), projects(title)").eq("id", assignmentId).eq("project_id", projectId).single();
@@ -115,6 +122,9 @@ export async function syncAssignmentGoogleAutomation(projectId: string, assignme
   if (!await acceptsProjectOperations(projectId)) return { warnings: [] as string[], membershipStatus: "skipped", welcomeStatus: "skipped", assignmentSkipped: true };
   const membership = await checkAssignmentGoogleMembership(projectId, assignmentId, actorUserId);
   if (membership.skipped) return { warnings: [] as string[], membershipStatus: membership.status, welcomeStatus: "skipped", assignmentSkipped: true };
+  if (await usesNativeBookOnboarding(projectId)) {
+    return {warnings:membership.warnings,membershipStatus:membership.status,welcomeStatus:"skipped",assignmentSkipped:false};
+  }
   const supabase = await createSupabaseServerClient(); const context = await assignmentContext(supabase, projectId, assignmentId);
   const { data: settings } = await supabase.from("project_role_group_google_settings").select("*").eq("project_id", projectId).eq("role_group", context.roleGroup).maybeSingle();
   if (!settings) return { warnings: membership.warnings, membershipStatus: membership.status, welcomeStatus: "not_configured", assignmentSkipped: false };
@@ -159,6 +169,7 @@ export async function removeAssignmentGoogleAutomation(projectId: string, assign
 }
 
 export async function resendAssignmentWelcome(projectId: string, assignmentId: string, actorUserId: string | null) {
+  if (await usesNativeBookOnboarding(projectId)) return {warnings:["Share an approved ProdMind Production Book link for this production."]};
   const supabase = await createSupabaseServerClient(); const context = await assignmentContext(supabase, projectId, assignmentId);
   if (context.automationSkipped) return { warnings: [context.automationSkipReason || "Communications are skipped for this assignment."] };
   const { data: settings } = await supabase.from("project_role_group_google_settings").select("*").eq("project_id", projectId).eq("role_group", context.roleGroup).single();

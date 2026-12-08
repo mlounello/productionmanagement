@@ -1,3 +1,4 @@
+import { easternDateTimeInput } from "@/lib/production-time";
 import Link from "next/link";
 import { CastingOverviewNotice } from "@/components/casting-overview-notice";
 import nextDynamic from "next/dynamic";
@@ -1706,7 +1707,7 @@ export default async function ProjectWorkspacePage({
                             </div>
                             <label className="field">
                               <span>Effective date</span>
-                              <input name="effectiveOn" type="date" defaultValue={new Date().toISOString().slice(0, 10)} required />
+                              <input name="effectiveOn" type="date" defaultValue={easternDateTimeInput(new Date()).slice(0, 10)} required />
                             </label>
                             <label className="field">
                               <span>Private management record</span>

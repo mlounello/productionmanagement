@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { parseEasternDateTime } from "@/lib/production-time";
 import { requireUser } from "@/lib/auth";
 import { assignExistingBudgetGuestArtistToRole } from "@/lib/budget-role-assignment";
 import { removeAssignmentGoogleAutomation } from "@/lib/google-group-automation";
@@ -270,16 +271,15 @@ function dateToTimestamp(value?: string) {
   return `${value}T12:00:00.000Z`;
 }
 
-function datetimeToTimestamp(value?: string) {
-  if (!value) {
-    return null;
-  }
-
-  return new Date(value).toISOString();
+function datetimeToTimestamp(projectId: string, value?: string) {
+  if (!value) return null;
+  const instant = parseEasternDateTime(value);
+  if (!instant) redirect(projectErrorPath(projectId, "Choose a valid date and time in Eastern time.", "calendar"));
+  return instant.toISOString();
 }
 
-function timestampFromInput(datetimeValue?: string, dateValue?: string) {
-  return datetimeToTimestamp(datetimeValue) ?? dateToTimestamp(dateValue);
+function timestampFromInput(projectId: string, datetimeValue?: string, dateValue?: string) {
+  return datetimeToTimestamp(projectId, datetimeValue) ?? dateToTimestamp(dateValue);
 }
 
 function projectErrorPath(projectId: string, message: string, workspace?: ProjectWorkspaceKey) {
@@ -393,6 +393,9 @@ async function buildCalendarItemPayload(
   supabase: Awaited<ReturnType<typeof createSupabaseServerClient>>,
   input: z.infer<typeof calendarItemSchema>
 ) {
+  const startsAt = timestampFromInput(input.projectId, input.startsAt, input.startsOn);
+  const endsAt = timestampFromInput(input.projectId, input.endsAt, input.endsOn);
+  const dueAt = timestampFromInput(input.projectId, input.dueAt, input.dueOn);
   let timelineGroupId = input.timelineGroupId ?? null;
   if (input.newTimelineGroupName) {
     timelineGroupId = await createProjectTimelineGroup(supabase, input.projectId, input.newTimelineGroupName);
@@ -419,9 +422,9 @@ async function buildCalendarItemPayload(
     location_id: input.locationId ?? null,
     department: departmentName,
     location: locationName,
-    starts_at: timestampFromInput(input.startsAt, input.startsOn),
-    ends_at: timestampFromInput(input.endsAt, input.endsOn),
-    due_at: timestampFromInput(input.dueAt, input.dueOn),
+    starts_at: startsAt,
+    ends_at: endsAt,
+    due_at: dueAt,
     all_day: input.allDay,
     description: input.description ?? "",
     is_run_of_show_relevant: input.includeRunOfShow,
@@ -1904,6 +1907,9 @@ export async function createRunOfShowItemAction(formData: FormData) {
   }
 
   const input = parsed.data;
+  const startsAt = datetimeToTimestamp(input.projectId, input.startsAt);
+  const endsAt = datetimeToTimestamp(input.projectId, input.endsAt);
+  const dueAt = datetimeToTimestamp(input.projectId, input.dueAt);
   const supabase = await createSupabaseServerClient();
   let timelineGroupId = input.timelineGroupId ?? null;
 
@@ -1931,9 +1937,9 @@ export async function createRunOfShowItemAction(formData: FormData) {
     location_id: input.locationId ?? null,
     department: departmentName,
     location: locationName,
-    starts_at: datetimeToTimestamp(input.startsAt),
-    ends_at: datetimeToTimestamp(input.endsAt),
-    due_at: datetimeToTimestamp(input.dueAt),
+    starts_at: startsAt,
+    ends_at: endsAt,
+    due_at: dueAt,
     all_day: false,
     description: input.description ?? "",
     is_run_of_show_relevant: true,

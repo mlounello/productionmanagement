@@ -1,0 +1,375 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { z } from "zod";
+import { ProjectWorkspaceNav } from "@/components/project-workspace-nav";
+import { ProductionBookAccessLinkForm } from "@/components/production-book-access-link-form";
+import { ProductionBookAcknowledgmentForm } from "@/components/production-book-acknowledgment-form";
+import { ProductionBookAnnouncementForm } from "@/components/production-book-announcement-form";
+import { ProductionReportForm } from "@/components/production-report-form";
+import { ProductionBookCallSheetForm } from "@/components/production-book-call-sheet-form";
+import { ProductionBookResourceForm } from "@/components/production-book-resource-form";
+import { productionBookTemplateVersion } from "@/lib/production-book-template";
+import { productionDateTime } from "@/lib/production-operations";
+import { attendanceStatusLabels, reportAttendanceSnapshot } from "@/lib/production-attendance";
+import { bookReportDefaults, productionReportFields, performanceTimingTotals, reportDepartments, reportFollowUps } from "@/lib/production-report-fields";
+import { FeedbackBanner } from "@/components/ui/feedback-banner";
+import { requireUser } from "@/lib/auth";
+import { DISABLE_OUTBOUND_EMAIL } from "@/lib/config";
+import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookResourceTemplateAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
+
+export type BookWorkspaceQuery = {error?:string;success?:string;draft?:string;page?:string};
+
+export async function ProductionBookWorkspace({projectId,query,view="home"}: {
+  projectId:string;query:BookWorkspaceQuery;view?:string;
+}) {
+  await requireUser();
+  const supabase = await createSupabaseServerClient();
+  const [{data:project},{data:settings},{data:audiences},{data:resources},{data:announcements},{data:events},{data:details},{data:calls},{data:links},{data:roles},{data:assignments}] = await Promise.all([
+    supabase.from("projects").select("id,title,status,venue,starts_on,ends_on,production_book_enabled,production_timezone").eq("id",projectId).maybeSingle(),
+    supabase.from("production_book_settings").select("overview,venue_details,contact_email,report_types,report_departments,report_defaults").eq("project_id",projectId).maybeSingle(),
+    supabase.from("production_book_audiences").select("id,slug,name,description,role_groups,sections,active").eq("project_id",projectId).order("sort_order"),
+    supabase.from("production_book_resources").select("id,name,url,description,category,audience_ids,person_ids,department,active,sort_order").eq("project_id",projectId).order("sort_order"),
+    supabase.from("production_announcements").select("id,title,body,status,pinned,published_at,audience_ids,department,person_ids,expires_at").eq("project_id",projectId).order("created_at",{ascending:false}),
+    supabase.from("calendar_items").select("id,title,starts_at,ends_at,location,status,description").eq("project_id",projectId).order("starts_at"),
+    supabase.from("production_schedule_details").select("calendar_item_id,event_type,rehearsal_objectives,material,publication_status,audience_ids,revision").eq("project_id",projectId),
+    supabase.from("production_event_calls").select("id,calendar_item_id,target_type,target_id,target_key,call_at,release_at,notes").eq("project_id",projectId).order("call_at"),
+    supabase.from("production_book_access_links").select("id,label,scope_type,audience_id,person_id,expires_at,revoked_at,last_used_at,created_at").eq("project_id",projectId).order("created_at",{ascending:false}),
+    supabase.from("project_roles").select("id,name,role_group,department").eq("project_id",projectId),
+    supabase.from("role_assignments").select("person_id,role_id,status,people(id,full_name)").eq("project_id",projectId).not("status","in",'(declined,withdrawn)')
+  ]);
+  if (!project) notFound();
+  const timeFormatter = new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:project.production_timezone});
+  const fmt = (value: string | null) => value ? timeFormatter.format(new Date(value)) : "TBD";
+  const [{ data: canManageReports }, { data: canPublish }, { data: canExport }, { data: bookSheets }, { data: acknowledgments }, {data: canManageAcknowledgments}, {data: remindersEnabled}, {data: canManageBook}] = await Promise.all([
+    supabase.rpc("has_production_book_permission", { target_project_id: projectId, requested: "manage_reports" }),
+    supabase.rpc("has_production_book_permission", { target_project_id: projectId, requested: "publish" }),
+    supabase.rpc("has_production_book_permission", { target_project_id: projectId, requested: "export_restricted" }),
+    supabase.from("production_call_sheets").select("id,title,sheet_date,revision,status,notes,updated_at,audience_ids,resource_ids,announcement_ids").eq("project_id",projectId).order("sheet_date",{ascending:false}).limit(30),
+    supabase.from("production_acknowledgment_requests").select("id,person_id,subject_title:subject_type,subject_id,subject_revision,due_at,acknowledged_at").eq("project_id",projectId).order("acknowledged_at",{ascending:false,nullsFirst:true}).order("created_at",{ascending:false}).limit(80),
+    supabase.rpc("has_production_book_permission", { target_project_id: projectId, requested: "manage_acknowledgments" }),
+    supabase.rpc("book_acknowledgment_reminders_enabled", { target_project: projectId }),
+    supabase.rpc("has_production_book_permission", {target_project_id:projectId,requested:"manage_book"}),
+  ]);
+  const reportPage = Math.max(1,Math.min(1000,Math.trunc(Number(query.page) || 1)));
+  const [reportResult,reportMembers] = project.production_book_enabled && canManageReports && view === "reports"
+    ? await Promise.all([
+      supabase.from("production_reports")
+        .select("id,calendar_item_id,report_type,report_date,status,revision,supersedes_report_id,scheduled_start,actual_start,actual_end,updated_at,report_details,general_notes,department_notes,material,follow_up_items,attendance")
+        .eq("project_id",projectId).order("report_date",{ascending:false}).order("created_at",{ascending:false}).order("id")
+        .range((reportPage-1)*25,reportPage*25),
+      supabase.from("project_memberships").select("people(id,full_name)").eq("project_id",projectId).eq("active",true),
+    ]) : [null,null];
+  const reports = reportResult?.data?.slice(0,25) ?? [];
+  const reportError = reportResult?.error;
+  const superseded = new Map(reports.flatMap(report=>report.supersedes_report_id
+    ? [[report.supersedes_report_id,report.status] as const] : []));
+  const audienceRows = audiences ?? [];
+  const detailsByEvent = new Map((details??[]).map(row=>[row.calendar_item_id,row]));
+  const callsByEvent = new Map<string, typeof calls>();
+  for(const call of calls??[]) callsByEvent.set(call.calendar_item_id,[...(callsByEvent.get(call.calendar_item_id)??[]),call]);
+  const people = Array.from(new Map((assignments??[]).flatMap(a=>{const p=a.people as unknown as {id:string;full_name:string}|null;return p?[[p.id,p] as const]:[]})).values()).sort((a,b)=>a.full_name.localeCompare(b.full_name));
+  const acceptedIds = new Set((assignments ?? []).filter(assignment=>assignment.status==="accepted").map(assignment=>assignment.person_id));
+  const acceptedPeople = people.filter(person=>acceptedIds.has(person.id));
+  const reportOwners = [...new Map([
+    ...acceptedPeople,
+    ...(reportMembers?.data ?? []).flatMap(member=>{
+      const person = member.people as unknown as {id:string;full_name:string}|null;
+      return person ? [person] : [];
+    }),
+  ].map(person=>[person.id,person])).values()].sort((a,b)=>a.full_name.localeCompare(b.full_name));
+  const defaults = bookReportDefaults.safeParse(settings?.report_defaults ?? {});
+  const departments:string[] = settings?.report_departments ?? [...reportDepartments];
+  const audienceName = new Map(audienceRows.map(a=>[a.id,a.name]));
+  const enabledReportTypes: string[] = settings?.report_types ?? ["rehearsal", "performance", "meeting"];
+  const reportEvents = (events ?? []).map(event => ({ id: event.id, label: `${event.title} · ${fmt(event.starts_at)}` }));
+  const canQueueReminders = canManageAcknowledgments && remindersEnabled && !DISABLE_OUTBOUND_EMAIL;
+  const subjectName = (item: NonNullable<typeof acknowledgments>[number]) =>
+    (events??[]).find(event=>event.id===item.subject_id)?.title ?? (announcements??[]).find(a=>a.id===item.subject_id)?.title ??
+    (bookSheets??[]).find(sheet=>sheet.id===item.subject_id)?.title ?? item.subject_title.replaceAll("_"," ");
+  const personName = (personId: string) => people.find(person=>person.id===personId)?.full_name ?? "Participant";
+  const roleNames = new Map((roles ?? []).map(role=>[role.id,role.name]));
+  const callTargetName = (call: NonNullable<typeof calls>[number]) => {
+    if (call.target_type === "production") return "Entire production";
+    if (call.target_type === "person") return personName(call.target_id ?? "");
+    if (call.target_type === "role") return roleNames.get(call.target_id) ?? "Role";
+    if (call.target_type === "audience") return audienceName.get(call.target_id) ?? "Audience";
+    return call.target_key.replaceAll("_"," ");
+  };
+
+  const [resourceTemplates,templatePermission,activity] = await Promise.all([
+    view==="resources" ? supabase.from("production_book_templates").select("id,configuration")
+      .eq("active",true).not("configuration->resource","is",null).order("name").limit(40) : null,
+    view==="resources" ? supabase.rpc("has_app_role",{allowed_roles:["admin","producer"]}) : null,
+    view==="activity" && canManageBook ? supabase.from("production_book_activity").select("id,record_type,record_id,actor_id,action,status,occurred_at")
+      .eq("project_id",projectId).order("occurred_at",{ascending:false}).order("id",{ascending:false}).limit(100) : null,
+  ]);
+  const resourceFormProps = {
+    projectId,audiences:audienceRows.filter(a=>a.active),
+    people:acceptedPeople.map(person=>({id:person.id,name:person.full_name})),
+    departments:[...new Set((roles ?? []).map(role=>String(role.department ?? "")).filter(Boolean))].sort(),
+  };
+  const sheetFormProps = {
+    projectId,audiences:resourceFormProps.audiences,resources:(resources ?? []).filter(resource=>resource.active),
+    announcements:(announcements ?? []).filter(item=>item.status==="published").map(item=>({id:item.id,name:item.title})),
+    canPublish:Boolean(canPublish),
+  };
+  const resourceTemplateSchema = z.object({resource:z.object({name:z.string(),url:z.string().url(),description:z.string()})});
+  const base = `/projects/${projectId}/production-book`;
+  const pageLinks = [
+    {id:"home",label:"Overview",href:base,description:"Open the production workspace",enabled:true},
+    {id:"calls",label:"Calls & sheets",href:`${base}/manage/calls`,description:"Assign report times and publish daily call sheets",enabled:true},
+    {id:"updates",label:"Updates",href:`${base}/manage/updates`,description:"Post announcements and track acknowledgments",enabled:true},
+    {id:"resources",label:"Resources",href:`${base}/manage/resources`,description:"Manage the links and materials students need",enabled:true},
+    {id:"access",label:"Participant access",href:`${base}/manage/access`,description:"Create and revoke Book links",enabled:true},
+    {id:"reports",label:"Reports",href:`${base}/manage/reports`,description:"Prepare rehearsal and performance reports",enabled:Boolean(canManageReports)},
+    {id:"settings",label:"Book settings",href:`${base}/manage/settings`,description:"Set the overview, contact, and time zone",enabled:true},
+    {id:"activity",label:"Activity",href:`${base}/manage/activity`,description:"Review recent changes to the Book",enabled:Boolean(canManageBook)},
+  ].filter(page=>page.enabled);
+  const selected = pageLinks.find(page=>page.id===view);
+  if (!selected || (!project.production_book_enabled && view!=="home")) notFound();
+
+  return <div className="page workspace-page production-book-admin">
+    <header className="page-header">
+      <div><p className="eyebrow">Production Book</p><h1>{view==="home" ? project.title : selected.label}</h1>
+        {view!=="home" && <p className="muted">{project.title}</p>}
+      </div>
+      <div className="top-actions">{project.production_book_enabled &&
+        <Link className="button secondary" href={`${base}/operations`}>Schedule & operations</Link>}
+        <Link className="button secondary" href={`/projects/${projectId}/overview`}>Project overview</Link>
+      </div>
+    </header>
+    <ProjectWorkspaceNav projectId={projectId} active="production-book"/>
+    <FeedbackBanner error={query.error} success={query.success}/>
+    {!project.production_book_enabled ? <section className="panel book-activation"><h2>Activate Production Book</h2>
+      <p>Set up the Book using the production’s existing schedule and assignments.</p>
+      <form action={activateProductionBookAction}><input type="hidden" name="projectId" value={projectId}/><button>Activate for this production</button></form>
+    </section> : <>
+      <nav className="book-staff-tabs" aria-label="Production Book management">
+        {pageLinks.map(page=><Link key={page.id} href={page.href} aria-current={view===page.id ? "page" : undefined}>{page.label}</Link>)}
+      </nav>
+      {view==="home" && <>
+        <section className="book-status-strip" aria-label="Production Book status">
+          <div><strong>Active</strong><span>Production Book</span></div>
+          <div><strong>{acceptedPeople.length}</strong><span>accepted participants</span></div>
+          <div><strong>{(details ?? []).filter(event=>event.publication_status==="published").length}</strong><span>published events</span></div>
+          <div><strong>{(links ?? []).filter(link=>!link.revoked_at && (!link.expires_at || Date.parse(link.expires_at)>Date.now())).length}</strong><span>active access links</span></div>
+        </section>
+        <div className="book-shortcuts">
+          <Link href={`${base}/operations`}><strong>Schedule & operations</strong><span>Build the calendar and check calls</span><span aria-hidden="true">→</span></Link>
+          {pageLinks.filter(page=>page.id!=="home").map(page=><Link key={page.id} href={page.href}>
+            <strong>{page.label}</strong><span>{page.description}</span><span aria-hidden="true">→</span>
+          </Link>)}
+          {canManageReports && <Link href={`${base}/show-running`}><strong>Show running</strong><span>Open checklists, cues, and the run log</span><span aria-hidden="true">→</span></Link>}
+        </div>
+      </>}
+      <div className="book-staff-body">
+        {view === "settings" && <section className="panel"><div className="section-heading"><div><p className="eyebrow">Configuration</p><h2>Overview</h2></div></div><form action={saveBookSettingsAction} className="stacked-form"><input type="hidden" name="projectId" value={projectId}/><label className="field"><span>Participant-facing overview</span><textarea name="overview" rows={5} defaultValue={settings?.overview??""}/></label><label className="field"><span>Venue and arrival details</span><textarea name="venueDetails" rows={3} defaultValue={settings?.venue_details??""}/></label><div className="form-row"><label className="field"><span>Production contact email</span><input type="email" name="contactEmail" defaultValue={settings?.contact_email??""}/></label><label className="field"><span>Production time zone</span><input value="Eastern time (America/New_York)" readOnly/></label></div><button>Save settings</button></form></section>}
+        {view === "calls" && <section className="panel"><div className="section-heading"><div><p className="eyebrow">Canonical Schedule</p><h2>Publish events and calls</h2><p className="muted">Events come from the existing project calendar. Add multiple call times without duplicating an event.</p></div><Link className="button secondary" href={`/projects/${projectId}/conflicts`}>Availability workspace</Link></div><div className="book-event-list">{(events??[]).map(event=>{const detail=detailsByEvent.get(event.id);return <details key={event.id} className="assignment-card"><summary><div><strong>{event.title}</strong><span>{fmt(event.starts_at)} · {event.location||"Location TBD"}</span></div><span className={`status-badge ${detail?.publication_status??'draft'}`}>{detail?.publication_status??"draft"}</span></summary><form action={publishEventAction} className="stacked-form"><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="eventId" value={event.id}/><div className="form-row"><label className="field"><span>Event type</span><input name="eventType" defaultValue={detail?.event_type??"rehearsal"}/></label><label className="field"><span>Publication</span><select name="status" defaultValue={detail?.publication_status??"draft"}><option value="draft">Draft</option><option value="published">Published</option><option value="canceled">Canceled</option></select></label></div><label className="field"><span>Objectives</span><textarea name="objectives" defaultValue={detail?.rehearsal_objectives??""}/></label><label className="field"><span>Scenes, acts, or material</span><input name="material" defaultValue={detail?.material??""}/></label><fieldset><legend>Visible audiences (none means general)</legend>{audienceRows.map(a=><label className="checkline" key={a.id}><input type="checkbox" name="audienceId" value={a.id} defaultChecked={detail?.audience_ids?.includes(a.id)}/>{a.name}</label>)}</fieldset><button>Save event publication</button></form><hr/><h3>Call times</h3><ul className="compact-list">{(callsByEvent.get(event.id)??[]).map(c=><li key={c.id}><strong>{fmt(c.call_at)}</strong> · {callTargetName(c)}{c.release_at && <span>Release {fmt(c.release_at)}</span>}
+            <form action={removeBookCallAction}><input type="hidden" name="projectId" value={projectId}/>
+              <input type="hidden" name="eventId" value={event.id}/><input type="hidden" name="callId" value={c.id}/>
+              <button className="compact secondary" aria-label={`Remove call for ${callTargetName(c)} at ${fmt(c.call_at)}`}>Remove call</button>
+            </form></li>)}</ul>
+          <form action={createEventCallAction} className="stacked-form">
+            <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="eventId" value={event.id}/>
+            <div className="form-row">
+              <label className="field"><span>Target type</span><select name="targetType">
+                <option value="production">Entire production</option><option value="role_group">Role group</option>
+                <option value="department">Department</option><option value="audience">Audience</option>
+                <option value="role">Role</option><option value="person">Individual</option>
+                {acceptedPeople.length > 0 && <option value="people">Multiple individuals</option>}
+              </select></label>
+              <label className="field"><span>Target key (role group/department)</span><input name="targetKey"/></label>
+            </div>
+            <label className="field"><span>Target record (audience, role, or person)</span><select name="targetId" defaultValue="">
+              <option value="">Not applicable</option>
+              <optgroup label="Audiences">{audienceRows.map(a=><option value={a.id} key={a.id}>{a.name}</option>)}</optgroup>
+              <optgroup label="Roles">{(roles??[]).map(r=><option value={r.id} key={r.id}>{r.name}</option>)}</optgroup>
+              <optgroup label="People">{acceptedPeople.map(p=><option value={p.id} key={p.id}>{p.full_name}</option>)}</optgroup>
+            </select></label>
+            {acceptedPeople.length > 0 && <details><summary>People for a multiple-individual call</summary>
+              <fieldset><legend>Accepted participants</legend>
+                {acceptedPeople.map(person=><label className="checkline" key={person.id}>
+                  <input type="checkbox" name="callPersonId" value={person.id}/>{person.full_name}
+                </label>)}
+              </fieldset>
+            </details>}
+            <div className="form-row">
+              <label className="field"><span>Report time</span><input required type="datetime-local" name="callAt"/></label>
+              <label className="field"><span>Optional release time</span><input type="datetime-local" name="releaseAt"/></label>
+            </div>
+            <label className="field"><span>Call note</span><input name="notes" maxLength={1000}/></label>
+            <button className="secondary">Add call time</button>
+          </form></details>})}</div></section>}
+        {view === "reports" && canManageReports && <section className="panel" id="production-reports">
+          <h2>Stage management reports</h2>
+          {enabledReportTypes.includes("meeting") && <p><Link className="button secondary" href={`/projects/${projectId}/production-book/operations?tab=meetings`}>Production meetings and action items</Link></p>}
+          <div className="top-actions">
+            <Link className="button secondary" href={`/projects/${projectId}/production-book/operations?tab=attendance`}>Record sign-in</Link>
+            <Link className="button secondary" href={`/projects/${projectId}/production-book/show-running`}>Show running</Link>
+          </div>
+          <p className="muted">Staff only. Create either report when your production needs it.</p>
+          <div className="stacked-form">
+            {(["rehearsal", "performance"] as const).filter(type => enabledReportTypes.includes(type)).map(type => <ProductionReportForm key={type} projectId={projectId} type={type}
+              canPublish={Boolean(canPublish)} events={reportEvents} owners={reportOwners} departments={departments} defaults={defaults.data}/>)}
+          </div>
+          {reportError ? <p className="setup-warning">The report history could not be loaded.</p> : <h3>Recent reports</h3>}
+          {reports?.length === 0 && <p className="muted">There are no reports for this production yet.</p>}
+          <div className="stacked-form">
+            {reports?.map(report => {
+              const details = productionReportFields.safeParse(report.report_details);
+              const record = details.success ? details.data : null;
+              const savedAttendance = reportAttendanceSnapshot.safeParse(report.attendance);
+              const attendance = savedAttendance.success && savedAttendance.data.eventId === report.calendar_item_id
+                ? savedAttendance.data : null;
+              const totals = record?.type === "performance" && record.timings.length ? performanceTimingTotals(record.timings) : null;
+              const notes = Object.entries(report.department_notes ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+              const followUp = reportFollowUps.safeParse(report.follow_up_items).data ?? [];
+              const reportRows = record?.type === "rehearsal"
+                ? [["Planned schedule", record.planned], ["Actual breakdown", record.actual], ["Present", record.present], ["Attendance exceptions", record.exceptions]]
+                : record?.type === "performance"
+                  ? [["House", record.houseCount === undefined ? "" : `${record.houseCount}${record.houseCapacity ? ` / ${record.houseCapacity}` : ""}`],
+                    ["Timing", record.timings.map(row => `${row.label}  ${row.up}–${row.down}`).join("\n")],
+                    ["Substitutions or coverage", record.substitutions], ["Technical exceptions", record.technicalExceptions], ["Front-of-house notes", record.houseNotes]]
+                  : [];
+              const typeLabel = report.report_type === "performance" ? "Performance" : "Rehearsal";
+              return <details key={report.id} className="assignment-card" id={`report-${report.id}`} open={query.draft===report.id || undefined}>
+                <summary><strong>{typeLabel} report{record?.number ? ` #${record.number}` : ""}</strong>
+                  <span>{report.report_date} · Revision {report.revision} · {report.status}{superseded.get(report.id)==="published" ? " · Superseded" : ""}</span></summary>
+                <dl>
+                  {[["Scheduled start",report.scheduled_start ? fmt(report.scheduled_start) : ""],
+                    ["Actual start",report.actual_start ? fmt(report.actual_start) : ""],["Actual end",report.actual_end ? fmt(report.actual_end) : ""],
+                    ...reportRows, ["Material", report.material], ["General notes", report.general_notes],
+                    ...notes, ["Next call or handoff", record?.handoff ?? ""]].map(([label, value], index) =>
+                    value ? <div key={index}><dt><strong>{label}</strong></dt><dd className="book-prose">{value}</dd></div> : null)}
+                  {totals && <div><dt><strong>Logged duration</strong></dt><dd>{totals.running} min playing time + {totals.intermission} min intermission = {totals.total} min</dd></div>}
+                </dl>
+                {attendance && <section><h4>Recorded attendance</h4><p className="muted">Copied {fmt(attendance.capturedAt)}</p>
+                  <ul className="compact-list">{attendance.entries.map((person, index) => <li key={index}>
+                    <strong>{person.name}</strong><span>{attendanceStatusLabels[person.status]}</span>
+                  </li>)}</ul>
+                </section>}
+                {followUp.length > 0 && <><h4>Follow-up</h4><ul className="compact-list">{followUp.map((item,index)=><li key={index}>
+                  <strong>{item.text}</strong><span>{item.status==="complete" ? "Complete" : "Open"}
+                    {item.owner_id && ` · ${reportOwners.find(owner=>owner.id===item.owner_id)?.full_name ?? "Previous owner"}`}
+                    {item.due_on && ` · Due ${item.due_on}`}</span></li>)}</ul></>}
+                {canExport && <p><a href={`/projects/${projectId}/production-book/reports/${report.id}/download.pdf`}>Download staff report PDF</a></p>}
+                {report.status==="published" && superseded.get(report.id)!=="published" && <>
+                  <form action={startBookReportRevisionAction}>
+                    <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="reportId" value={report.id}/>
+                    <button className="secondary">{superseded.get(report.id)==="draft" ? "Open revision draft" : "Start a revision"}</button>
+                  </form>
+                  {canPublish && <details className="assignment-card"><summary>Share a summary with participants</summary>
+                    <form action={shareBookReportSummaryAction} className="stacked-form">
+                      <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="reportId" value={report.id}/>
+                      <p className="muted">Write only the details this audience should see. The staff report remains private.</p>
+                      <label className="field"><span>Update title</span><input name="title" required maxLength={180} defaultValue={`${typeLabel} update · ${report.report_date}`}/></label>
+                      <label className="field"><span>Participant summary</span><textarea name="body" rows={4} required maxLength={6000}/></label>
+                      <fieldset><legend>Who should see this?</legend>
+                        <label className="checkline"><input type="checkbox" name="wholeProduction"/>Entire production</label>
+                        {audienceRows.filter(audience=>audience.active).map(audience=><label className="checkline" key={audience.id}>
+                          <input type="checkbox" name="audienceId" value={audience.id}/>{audience.name}</label>)}
+                      </fieldset>
+                      <label className="checkline"><input type="checkbox" name="confirmShare" required/>I reviewed the summary and audience.</label>
+                      <button>Publish to Updates</button>
+                    </form>
+                  </details>}
+                </>}
+                {report.status === "draft" && record && <ProductionReportForm key={report.updated_at}
+                  projectId={projectId} type={record.type} events={reportEvents} canPublish={Boolean(canPublish)} owners={reportOwners} departments={departments} defaults={defaults.data}
+                  draft={{ id: report.id, updatedAt: report.updated_at, date: report.report_date, eventId: report.calendar_item_id,
+                    details: record, material: report.material, generalNotes: report.general_notes,
+                    actualStart:productionDateTime(report.actual_start,project.production_timezone),
+                    actualEnd:productionDateTime(report.actual_end,project.production_timezone),
+                    departmentNotes: Object.fromEntries(notes), followUps:followUp }}/>}
+              </details>;
+            })}
+          </div>
+          <nav aria-label="Report history pages" className="top-actions">
+            {reportPage>1 && <Link className="button secondary" href={`?page=${reportPage-1}`}>Newer reports</Link>}
+            {(reportResult?.data?.length ?? 0)>25 && <Link className="button secondary" href={`?page=${reportPage+1}`}>Older reports</Link>}
+          </nav>
+        </section>}
+        {view === "access" && <section className="panel"><p className="eyebrow">Audiences</p><h2>Shared views</h2><ul className="compact-list">{audienceRows.map(a=><li key={a.id}><strong>{a.name}</strong><span>{a.role_groups.length?a.role_groups.join(', ').replaceAll('_',' '):'All production'} · {a.sections.length} sections</span></li>)}</ul></section>}
+        {view === "resources" && <section className="panel"><h2>Production resources</h2>
+          <details className="assignment-card"><summary>Add a link or material</summary>
+            <ProductionBookResourceForm {...resourceFormProps}/>
+          </details>
+          {(resources ?? []).map(resource=><details className="assignment-card" key={resource.id}>
+            <summary><strong>{resource.name}</strong><span>{resource.category}{resource.active ? "" : " · Inactive"}</span></summary>
+            <ProductionBookResourceForm {...resourceFormProps} resource={resource}/>
+            {templatePermission?.data && !resource.audience_ids.length && !resource.person_ids.length && !resource.department &&
+              <form action={saveBookResourceTemplateAction} className="stacked-form">
+                <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="resourceId" value={resource.id}/>
+                <label className="checkline"><input type="checkbox" name="confirmReusable" required/>This link is appropriate for future productions.</label>
+                <button className="secondary">Save to reusable resources</button>
+              </form>}
+          </details>)}
+          {!!resourceTemplates?.data?.length && <section><h3>Reusable resources</h3>
+            {resourceTemplates.data.flatMap(template=>{
+              const parsed=resourceTemplateSchema.safeParse(template.configuration);
+              if (!parsed.success) return [];
+              return <details key={template.id} className="assignment-card"><summary>{parsed.data.resource.name}</summary>
+                <p className="book-prose">{parsed.data.resource.description}</p>
+                <p className="book-prose">{parsed.data.resource.url}</p>
+                <form action={applyBookResourceTemplateAction}>
+                  <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="templateId" value={template.id}/>
+                  <input type="hidden" name="templateVersion" value={productionBookTemplateVersion(template.configuration)}/>
+                  <button>Add as inactive resource</button>
+                </form>
+              </details>;
+            })}
+          </section>}
+        </section>}
+        {view === "updates" && <section className="panel"><h2>Announcements</h2>
+          <details className="assignment-card"><summary>New announcement</summary><ProductionBookAnnouncementForm projectId={projectId} people={people}
+            audiences={audienceRows} zone={project.production_timezone} canPublish={Boolean(canPublish)}/></details>
+          {(announcements??[]).map(ann=><details className="assignment-card" key={ann.id}><summary><strong>{ann.title}</strong><span>{ann.status}</span></summary>
+            {ann.status === "published" && !canPublish ? <p>Publication permission is required to edit this announcement.</p>
+              : <ProductionBookAnnouncementForm projectId={projectId} ann={ann} people={people} audiences={audienceRows} zone={project.production_timezone} canPublish={Boolean(canPublish)}/>}
+          </details>)}
+        </section>}
+        {view === "calls" && <section className="panel"><h2>Daily call sheets</h2>
+          <details className="assignment-card"><summary>Create a call sheet</summary><ProductionBookCallSheetForm {...sheetFormProps}/></details>
+          {(bookSheets ?? []).map(sheet=><details key={sheet.id} className="assignment-card">
+            <summary><strong>{sheet.title}</strong><span>{sheet.sheet_date} · Revision {sheet.revision} · {sheet.status}</span></summary>
+            {sheet.status==="draft" ? <ProductionBookCallSheetForm {...sheetFormProps} sheet={sheet}/> : <p className="book-prose">{sheet.notes}</p>}
+          </details>)}
+        </section>}
+        {view === "activity" && <section className="panel"><h2>Recent activity</h2>
+          {activity?.error ? <p role="alert">Could not load activity.</p> : !activity?.data?.length ? <p>No new changes have been recorded.</p>
+            : <ul className="compact-list">{activity.data.map(item=><li key={item.id}>
+              <strong>{item.record_type} · {item.action}</strong>
+              <span>{fmt(item.occurred_at)}{item.status ? ` · ${item.status}` : ""}{item.actor_id ? ` · Staff ID …${item.actor_id.slice(-8)}` : " · System or private link"}</span>
+              {item.record_id && <small>Record {item.record_id}</small>}
+            </li>)}</ul>}
+        </section>}
+        {view === "access" && <section className="panel"><p className="eyebrow">Login-free access</p><h2>Secure links</h2><p className="muted">Credentials are hashed at rest and shown once. Revocation takes effect on the next request.</p><ProductionBookAccessLinkForm projectId={projectId} audiences={audienceRows} people={people}/><ul className="compact-list access-link-list">{(links??[]).map(link=><li key={link.id}><div><strong>{link.label}</strong><span>{link.scope_type} · {link.audience_id?audienceName.get(link.audience_id):link.person_id?'individual':'all'} · {link.revoked_at?'revoked':link.expires_at?`expires ${fmt(link.expires_at)}`:'active'}</span></div>{!link.revoked_at?<form action={revokeAccessLinkAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="id" value={link.id}/><button className="danger compact">Revoke</button></form>:null}</li>)}</ul></section>}
+        {view === "updates" && canManageAcknowledgments && <section className="panel" id="acknowledgments"><h2>Schedule acknowledgments</h2>
+          <p className="muted">Request acknowledgment with a private link for each person.</p>
+          <ProductionBookAcknowledgmentForm projectId={projectId} people={people}
+            events={(events??[]).filter(event=>detailsByEvent.get(event.id)?.publication_status==="published")}
+            announcements={(announcements??[]).filter(item=>item.status==="published")}
+            sheets={(bookSheets??[]).filter(sheet=>sheet.status==="published").map(sheet=>({id:sheet.id,title:`${sheet.title} · ${sheet.sheet_date} · rev. ${sheet.revision}`}))}/>
+          {canQueueReminders && acknowledgments?.some(item=>!item.acknowledged_at) && <form className="stacked-form" action={queueBookAcknowledgmentRemindersAction}>
+            <input type="hidden" name="projectId" value={projectId}/>
+            <fieldset><legend>Remind selected participants</legend>
+              {acknowledgments.filter(item=>!item.acknowledged_at).map(item=><label className="checkline" key={item.id}>
+                <input type="checkbox" name="requestId" value={item.id}/>
+                {personName(item.person_id)} · {subjectName(item)} · Rev. {item.subject_revision}
+              </label>)}
+            </fieldset>
+            <label className="checkline"><input type="checkbox" name="confirmReminders" required/>Queue one reminder per selected request.</label>
+            <button className="secondary">Queue acknowledgment reminders</button>
+          </form>}
+          {!canQueueReminders && <p className="muted">Email reminders are disabled.</p>}
+          <ul className="compact-list">{(acknowledgments??[]).map(item=><li key={item.id}>
+            <strong>{personName(item.person_id)} · {item.acknowledged_at ? "Acknowledged" : "Pending"}</strong>
+            <span>{subjectName(item)} · Revision {item.subject_revision}</span>
+            {item.acknowledged_at || item.due_at ? <span>{item.acknowledged_at ? fmt(item.acknowledged_at) : `Due ${fmt(item.due_at)}`}</span> : null}
+          </li>)}</ul>
+        </section>}
+      </div>
+    </>}
+  </div>;
+}

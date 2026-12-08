@@ -6,6 +6,9 @@ import { buildGmailMessage } from "@/lib/gmail-security";
 import { brandProductionManagementEmail } from "@/lib/email-branding";
 import { projectEmailCanSend } from "@/lib/project-lifecycle";
 import { loadProjectLifecycle } from "@/lib/project-lifecycle-server";
+import { bookAcknowledgmentReminderPrefix } from "@/lib/production-book-reminders";
+import { bookNoticeKeyPrefix, parseBookNoticeKey } from "@/lib/production-book-notices";
+import { DISABLE_OUTBOUND_EMAIL } from "@/lib/config";
 
 export type QueuedEmail = { id: string; status: string; provider_message_id: string | null; last_error: string | null };
 export class GmailQueueError extends Error {
@@ -69,6 +72,44 @@ export async function deliverQueuedEmails(options: { jobId?: string; limit?: num
           const message = "The registration or its times changed before this notice could be sent.";
           await saveResult(job.id, { status: "cancelled", last_error: message });
           results.push({ id: job.id, status: "cancelled", provider_message_id: null, last_error: message });
+          continue;
+        }
+      }
+      if (job.idempotency_key?.startsWith(bookAcknowledgmentReminderPrefix)) {
+        if (DISABLE_OUTBOUND_EMAIL) {
+          const message = "Production Book email is disabled.";
+          await saveResult(job.id, { status: "cancelled", last_error: message });
+          results.push({ id: job.id, status: "cancelled", provider_message_id: null, last_error: message });
+          continue;
+        }
+        const {data: recipients,error: checkError} = await admin.rpc("book_acknowledgment_reminder_targets", {
+          target_project: job.project_id,
+          target_requests: [job.idempotency_key.slice(bookAcknowledgmentReminderPrefix.length)],
+        });
+        if (checkError) throw new Error("Acknowledgment status could not be verified before delivery.");
+        if (!recipients?.some((recipient: {person_id:string;email:string}) =>
+          recipient.person_id === job.person_id && recipient.email === job.to_email)) {
+          const message = "This acknowledgment reminder is no longer current.";
+          await saveResult(job.id, { status: "cancelled", last_error: message });
+          results.push({ id: job.id, status: "cancelled", provider_message_id: null, last_error: message });
+          continue;
+        }
+      }
+      if (job.idempotency_key?.startsWith(bookNoticeKeyPrefix)) {
+        const details = parseBookNoticeKey(job.idempotency_key);
+        let current = false;
+        if (!DISABLE_OUTBOUND_EMAIL && details.success && details.data[3] === job.person_id) {
+          const [kind,item,revision,personId] = details.data;
+          const {data:recipients,error:noticeError} = await admin.rpc("book_notice_recipients", {
+            target_project:job.project_id,notice_kind:kind,item_id:item,expected_revision:revision,requested_people:[personId],
+          });
+          if (noticeError) throw new Error("Production Book notice eligibility could not be verified before sending.");
+          current = recipients?.some((recipient:{email:string})=>recipient.email===job.to_email) ?? false;
+        }
+        if (!current) {
+          const message = "This Production Book notice is no longer current for its recipient.";
+          await saveResult(job.id,{status:"cancelled",last_error:message});
+          results.push({id:job.id,status:"cancelled",provider_message_id:null,last_error:message});
           continue;
         }
       }

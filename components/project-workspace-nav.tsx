@@ -7,7 +7,8 @@ const workspaceGroups = [
   ] },
   { label: "Production", items: [
     ["auditions", "Auditions"], ["casting", "Casting & Offers"], ["onboarding", "Onboarding"],
-    ["conflicts", "Schedule & Conflicts"], ["availability", "Company Availability"]
+    ["conflicts", "Schedule & Conflicts"], ["availability", "Company Availability"],
+    ["production-book", "Production Book"]
   ] },
   { label: "Outreach & connections", items: [
     ["publicity", "Publicity"], ["communications", "Communications"],

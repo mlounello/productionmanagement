@@ -15,6 +15,7 @@
     "test:audition-casting-bridge": "node --experimental-strip-types --test scripts/audition-casting-bridge.test.ts",
     "test:rehearsal-conflicts": "node --experimental-strip-types --test scripts/rehearsal-conflicts.test.ts",
     "test:production-schedule": "node --experimental-strip-types --test scripts/production-schedule.test.ts",
+    "test:production-book": "node --experimental-strip-types --test scripts/production-book.test.ts",
     "test:google-groups": "node --test scripts/google-group-naming.test.mjs",
     "test:google-welcome-policy": "node --experimental-strip-types --test scripts/google-group-welcome-policy.test.ts",
     "test:welcome-email-layout": "node --experimental-strip-types --test scripts/role-group-welcome-email.test.ts",
@@ -63,6 +64,7 @@
     "google-auth-library": "^10.9.0",
     "next": "^15.5.29",
     "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
     "react": "19.0.0",
     "react-dom": "19.0.0",
     "sharp": "^0.34.5",
@@ -70,6 +72,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.13.4",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "eslint": "^9.20.1",

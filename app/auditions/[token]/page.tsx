@@ -17,6 +17,7 @@ import { getApplicantAudition } from "@/lib/applicant-audition";
 import { auditionConfirmationPath } from "@/lib/audition-confirmation-model";
 import { productionNotTakingResponses } from "@/lib/project-lifecycle";
 import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
+import { EASTERN_TIME_ZONE } from "@/lib/production-time";
 
 export const dynamic = "force-dynamic";
 export const metadata = { referrer: "no-referrer" as const };
@@ -57,7 +58,7 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
       ? await supabase.rpc("get_audition_form_preview",{form_token:token})
       : await supabase.rpc("get_public_audition_form", { form_token: token });
   if (error || !data) notFound();
-  const payload = data as { form: { id: string; title: string; description: string }; project: { id:string; title: string }; schedule?: ProjectSchedule; sections: Section[]; fields: Field[]; roles: Role[]; slots: Slot[]; sessions: Session[] };
+  const payload = data as { form: { id: string; title: string; description: string; closes_at?: string | null }; project: { id:string; title: string }; schedule?: ProjectSchedule; sections: Section[]; fields: Field[]; roles: Role[]; slots: Slot[]; sessions: Session[] };
   if (!preview && !await acceptsProjectOperations(payload.project.id)) return <div className="page public-form-page"><section className="panel"><h1>Audition registration is closed</h1><p>{productionNotTakingResponses}</p></section></div>;
   const admin=createSupabaseAdminClient();
   const roleFields = payload.fields.filter((field) => field.field_type === "role_selector");
@@ -153,8 +154,12 @@ export default async function PublicAuditionPage({ params, searchParams }: { par
       ? <fieldset className="field audition-field audition-choice-field" key={field.id}><legend>{label}</legend>{content}</fieldset>
       : <label className="field audition-field" key={field.id}><span>{label}</span>{content}</label>;
   };
+  const deadline = payload.form.closes_at ? new Date(payload.form.closes_at).toLocaleString("en-US", {
+    weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: EASTERN_TIME_ZONE
+  }) : null;
   return <div className="page audition-public-page">
     <header className="page-header"><div><p className="eyebrow">{payload.project.title}</p><h1>{edit ? "Edit your audition" : payload.form.title}</h1><p className="muted audition-form-intro">{payload.form.description}</p></div></header>
+    {!edit && deadline ? <p className="muted">Registration closes {deadline} Eastern.</p> : null}
     {edit && query?.edit ? <div className="panel"><p>Update your answers and any available booking choices below. Your original registration stays in place until you save.</p><Link href={auditionConfirmationPath(token, query.edit)}>Back to your audition receipt</Link></div> : null}
     {preview?<div className="audition-preview-toolbar"><p className="setup-warning"><strong>Staff preview.</strong> This link shows the current form and schedule without applicant responses. Profile verification and submission are disabled.</p><div className="audition-preview-actions"><PrintButton /></div></div>:null}
     {query?.error ? <p className="setup-warning">{query.error}</p> : null}{query?.success ? <p className="setup-success">{query.success}</p> : null}{query?.notice ? <p className="setup-success">{query.notice}</p> : null}

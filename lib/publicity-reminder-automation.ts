@@ -1,3 +1,4 @@
+import { easternDateTimeInput } from "@/lib/production-time";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sendPublicityReminder } from "@/lib/profile-access-links";
 import { publicityReminderDecision } from "@/lib/publicity-reminder-policy";
@@ -51,7 +52,7 @@ export async function runAutomaticPublicityReminders(now = new Date()): Promise<
     duplicatesSkipped: 0,
     skipped: {}
   };
-  const scheduledFor = now.toISOString().slice(0, 10);
+  const scheduledFor = easternDateTimeInput(now).slice(0, 10);
   const { data: settingsRows, error: settingsError } = await admin
     .from("project_publicity_settings")
     .select("project_id,bio_due_on,headshot_due_on,reminders_enabled,reminder_automation_enabled,reminder_cadence_days,reminder_send_last_day,projects!inner(status,operations_suspended)")

@@ -1,5 +1,6 @@
 "use client";
 
+import { EASTERN_TIME_ZONE } from "@/lib/production-time";
 import { useEffect, useMemo, useState, useTransition } from "react";
 import {
   refreshPublicityFromProfileAction,
@@ -213,7 +214,7 @@ export function PublicityDirectory({
               <div><h4>Production Management</h4><PublicityBioPreview bio={selected.bio} name={selected.creditedName} role={selected.roles.join(", ") || "Production role"}/></div>
               <div><h4>Playbill</h4>{selectedCheck.remoteBio ? <PublicityBioPreview bio={selectedCheck.remoteBio} name={selected.creditedName} role={selected.roles.join(", ") || "Production role"}/> : <p>No bio saved.</p>}</div>
             </div>}
-            {selected.lastReminderSentAt ? <p className="muted">{selected.reminderCount} reminder{selected.reminderCount === 1 ? "" : "s"} sent · Last {new Date(selected.lastReminderSentAt).toLocaleString("en-US")}</p> : <p className="muted">No publicity reminder has been sent yet.</p>}
+            {selected.lastReminderSentAt ? <p className="muted">{selected.reminderCount} reminder{selected.reminderCount === 1 ? "" : "s"} sent · Last {new Date(selected.lastReminderSentAt).toLocaleString("en-US", { timeZone: EASTERN_TIME_ZONE })}</p> : <p className="muted">No publicity reminder has been sent yet.</p>}
           </section>
         </>}
       </aside>

@@ -1,5 +1,6 @@
 "use server";
 
+import { EASTERN_TIME_ZONE } from "@/lib/production-time";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth";
@@ -73,7 +74,7 @@ export async function sendEmailTemplateTestAction(formData: FormData) {
     headshot_due_date: date(publicity?.headshot_due_on),
     recognition_title: "Sample Recognition",
     recognition_issuer: "Siena Theatre",
-    recognition_date: new Date().toLocaleDateString("en-US"),
+    recognition_date: new Date().toLocaleDateString("en-US", { timeZone: EASTERN_TIME_ZONE }),
     recognition_description: "A sample recognition description."
   };
   const subject = `[TEST] ${renderTemplate(template.subject_template, variables)}`;
