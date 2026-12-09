@@ -69,7 +69,7 @@ async function DirectorRound({projectId,round,userId,selectedApplicant,selectedS
   if(failed)return <p className="setup-warning" role="alert">The roster or reviews could not be loaded. Refresh or contact production management.</p>;
   if(!active.length)return <section className="panel"><p>{round==="callbacks"?"Confirmed applicants appear here when they book their callback.":"No active applicants yet."}</p></section>;
   const applicants=active.map((row)=>({
-    id:row.id,name:applicantName(row),email:row.applicant_email||row.people?.email||"",
+    id:row.id,personId:row.person_id,name:applicantName(row),email:row.applicant_email||row.people?.email||"",
     auditionStatus:round==="callbacks"?row.callback_attendance:row.audition_status,
     recommendation:row.room_recommendation??"",readRoleIds:readsByApplicant.get(row.id)??[],
     reviews:reviewsByApplicant.get(row.id)??[],
@@ -128,6 +128,7 @@ export default async function AuditionControlPage({params,searchParams}:{
     <header className="page-header"><div><p className="eyebrow">{project.title}</p><h1>Director Workspace</h1>
       <p className="muted">From the first audition through the final offer. Your work stays saved when you switch steps.</p></div>
       <div className="top-actions">
+        <Link className="button secondary" href={`/projects/${projectId}/auditions/control/availability?from=${step}`}>Casting availability</Link>
         <Link className="button secondary" href="/audition-workspaces">My audition workspaces</Link>
         <Link className="button secondary" href={`/projects/${projectId}/auditions${projectManager||appManager?"":"#review"}`}>{projectManager||appManager?"Applicant records & settings":"Application details"}</Link>
       </div>

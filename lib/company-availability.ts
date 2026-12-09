@@ -46,6 +46,7 @@ export type CompanyAvailabilityCall = {
   location: string;
   startsAt: string;
   endsAt: string;
+  maxCallMinutes?: number | null;
   appliesTo: string;
   people: CompanyAvailabilityEntry[];
 };
@@ -56,8 +57,8 @@ function appliesTo(person: CompanyAvailabilityPerson, window: ConflictWindowSnap
   return window.applies_to === "cast" ? isCast : person.roleGroups.some((group) => group !== "cast");
 }
 
-function intervalDetail(intervals: Array<{ starts_at: string; ends_at: string; reason: string }>) {
-  return intervals.map((item) => `${shortTime(item.starts_at)}–${shortTime(item.ends_at)}${item.reason ? ` · ${item.reason}` : ""}`).join("; ");
+function intervalDetail(intervals: Array<{ starts_at: string; ends_at: string; reason: string }>, showNotes: boolean) {
+  return intervals.map((item) => `${shortTime(item.starts_at)}–${shortTime(item.ends_at)}${showNotes && item.reason ? ` · ${item.reason}` : ""}`).join("; ");
 }
 
 function answerFor(
@@ -65,8 +66,9 @@ function answerFor(
   window: ConflictWindowSnapshot,
   date: string,
   response: CompanyAvailabilityResponse | undefined,
+  showNotes: boolean,
 ): CompanyAvailabilityEntry {
-  const base = { ...person, generalNotes: response?.general_notes ?? "", submittedAt: response?.submitted_at ?? null };
+  const base = { ...person, generalNotes: showNotes ? response?.general_notes ?? "" : "", submittedAt: response?.submitted_at ?? null };
   if (!response) return { ...base, status: "missing", detail: "No availability response submitted.", preference: "" };
   const oneOff = (response.one_off_conflicts ?? []).find((item) => item.window_id === window.id && item.occurrence_date === date);
   if (oneOff) {
@@ -74,8 +76,8 @@ function answerFor(
       ...base,
       status: oneOff.availability,
       detail: oneOff.availability === "unavailable"
-        ? oneOff.unavailable_reason || "Unavailable for the entire call."
-        : intervalDetail(oneOff.unavailable) || oneOff.unavailable_reason,
+        ? (showNotes && oneOff.unavailable_reason) || "Unavailable for the entire call."
+        : intervalDetail(oneOff.unavailable ?? [], showNotes) || (showNotes ? oneOff.unavailable_reason : "Partially available for this date."),
       preference: "",
     };
   }
@@ -83,12 +85,12 @@ function answerFor(
   if (!answer) return { ...base, status: "missing", detail: "This call was not included in the submitted response.", preference: "" };
   const status = normalizedAvailability(answer.availability) || "missing";
   const detail = status === "unavailable"
-    ? answer.unavailable_reason || "Unavailable for the entire call."
+    ? (showNotes && answer.unavailable_reason) || "Unavailable for the entire call."
     : status === "partially_available"
-      ? intervalDetail(answer.unavailable)
-      : "Available for this call.";
+      ? intervalDetail(answer.unavailable ?? [], showNotes)
+      : status === "missing" ? "No availability was recorded for this call." : "Available for this call.";
   const preference = answer.preference_enabled
-    ? `${shortTime(answer.preference_start)}–${shortTime(answer.preference_end)}${answer.preference_notes ? ` · ${answer.preference_notes}` : ""}`
+    ? `${shortTime(answer.preference_start)}–${shortTime(answer.preference_end)}${showNotes && answer.preference_notes ? ` · ${answer.preference_notes}` : ""}`
     : "";
   return { ...base, status, detail, preference };
 }
@@ -98,6 +100,7 @@ export function buildCompanyAvailabilityCalls(input: {
   calendar: ConflictCalendarSnapshot;
   people: CompanyAvailabilityPerson[];
   responses: CompanyAvailabilityResponse[];
+  showNotes?: boolean;
 }) {
   const latest = new Map<string, CompanyAvailabilityResponse>();
   for (const response of [...input.responses].sort((a, b) => b.submitted_at.localeCompare(a.submitted_at))) {
@@ -117,10 +120,11 @@ export function buildCompanyAvailabilityCalls(input: {
     location: window.location ?? "",
     startsAt: window.starts_at,
     endsAt: window.ends_at,
+    maxCallMinutes: window.call_type === "flexible" ? window.max_call_minutes : null,
     appliesTo: window.applies_to,
     people: input.people
       .filter((person) => appliesTo(person, window))
-      .map((person) => answerFor(person, window, date, latest.get(person.id)))
+      .map((person) => answerFor(person, window, date, latest.get(person.id), input.showNotes ?? true))
       .sort((a, b) => a.name.localeCompare(b.name)),
   }));
 }

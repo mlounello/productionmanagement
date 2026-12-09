@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Fragment, useMemo, useState } from "react";
 import { auditionRosterDate,auditionRosterMatches, auditionRosterSlotLabel, type AuditionRosterSlot } from "@/lib/audition-roster";
 import { AuditionRosterFilters } from "@/components/audition-roster-filters";
@@ -7,6 +8,7 @@ import { DirectorReviewNotes, type DirectorReview } from "@/components/director-
 
 type Applicant = {
   id: string;
+  personId?: string;
   name: string;
   email: string;
   auditionStatus: string;
@@ -117,6 +119,9 @@ export function AuditionRoomControl({ projectId, applicants: initial, roles, rou
         <thead><tr><th className="audition-room-name">Applicant</th><th>Checked in</th>{roles.map((role) => <th key={role.id}>{role.name}</th>)}<th className="audition-room-decision">Team decision</th></tr></thead>
         <tbody>{visible.map((applicant) => <Fragment key={applicant.id}><tr>
           <th scope="row"><strong>{applicant.name}</strong>{applicant.slots.length ? applicant.slots.map((slot) => <span key={slot.id}>{auditionRosterSlotLabel(slot)}</span>) : <span>No slot booked</span>}{errors[applicant.id] ? <small className="field-error" role="alert">{errors[applicant.id]}</small> : null}
+            {applicant.personId ? <Link className="compact-button" href={`/projects/${projectId}/auditions/control/availability?${new URLSearchParams({ roster: round === "callbacks" ? "callbacks" : "applicants", person: applicant.personId, from: round })}`}>
+              Availability<span className="sr-only"> for {applicant.name}</span>
+            </Link> : null}
             <button type="button" className="secondary compact-button" aria-label={`Review notes for ${applicant.name}`} aria-controls={`director-review-${applicant.id}`} aria-expanded={openApplicant===applicant.id} onClick={()=>setOpenApplicant(openApplicant===applicant.id?"":applicant.id)}>Review notes{savedReviews.get(applicant.id)?.length?` (${savedReviews.get(applicant.id)?.length})`:""}</button>
           </th>
           <td><label className="room-check"><input type="checkbox" aria-label={`Check in ${applicant.name}`} checked={["checked_in", "auditioned"].includes(applicant.auditionStatus)} disabled={saving[`${applicant.id}:${round==="callbacks"?"callbackAttendance":"auditionStatus"}`]} onChange={(event) => void setAttendance(applicant.id, event.target.checked)}/><span aria-hidden="true">✓</span></label></td>
