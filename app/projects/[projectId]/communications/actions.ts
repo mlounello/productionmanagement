@@ -12,6 +12,7 @@ import { sanitizeRichText, stripRichTextToPlain } from "@/lib/rich-text";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { applicantPersonalMessageHtml } from "@/lib/applicant-personal-message";
+import { syncSingleGroupCallbackCalendar } from "@/lib/audition-calendar-sync";
 
 const uuid = z.string().uuid();
 const typeSchema = z.enum(communicationTypes);
@@ -246,9 +247,21 @@ export async function sendCommunicationCampaignAction(formData: FormData) {
   const failed = (final ?? []).filter((row) => row.status === "failed").length;
   const status = failed ? "partial" : "sent";
   await supabase.from("communication_campaigns").update({ status, sent_count: sent, failed_count: failed, sent_at: sent ? new Date().toISOString() : null }).eq("id", campaignId);
+  let calendarNotice = "";
+  if (campaign.message_type === "audition_callback" && sent) {
+    try {
+      const calendar = await syncSingleGroupCallbackCalendar(projectId);
+      if (calendar?.status === "failed" || calendar?.status === "partial" || calendar?.warnings.length) {
+        calendarNotice = " Callback calendar sync needs attention. Use Sync group callback invitations under Prepare callbacks.";
+      }
+    } catch {
+      calendarNotice = " Callback calendar sync needs attention. Use Sync group callback invitations under Prepare callbacks.";
+    }
+  }
   if (campaign.message_type === "recognition" && sent) await supabase.from("profile_accomplishments").update({ notified_at: new Date().toISOString() }).eq("announcement_campaign_id", campaignId);
   revalidatePath(`/projects/${projectId}/communications`);
-  redirect(back( failed ? "error" : "success", failed ? `${sent} sent; ${failed} failed. Review errors and retry only failed recipients.` : `${sent} email${sent === 1 ? "" : "s"} sent.`, campaignId));
+  const resultMessage = failed ? `${sent} sent; ${failed} failed. Review errors and retry only failed recipients.` : `${sent} email${sent === 1 ? "" : "s"} sent.`;
+  redirect(back(failed || calendarNotice ? "error" : "success", resultMessage + calendarNotice, campaignId));
 }
 
 export async function cancelCommunicationCampaignAction(formData: FormData) {

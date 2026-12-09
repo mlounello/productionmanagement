@@ -13,7 +13,8 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { sendAuditionAccessInvite } from "@/lib/audition-access-invites";
 import { readGoogleCalendarEvents, testGoogleCalendarAccess } from "@/lib/google-calendar-apps-script";
-import { removeRetiredAuditionCalendarEvents, syncAuditionCalendarSlots, syncAuditionSubmissionCalendar } from "@/lib/audition-calendar-sync";
+import { removeRetiredAuditionCalendarEvents, syncAuditionCalendarSlots, syncAuditionSubmissionCalendar, syncSingleGroupCallbackCalendar } from "@/lib/audition-calendar-sync";
+import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
 import { scheduleAuditionConfirmation } from "@/lib/audition-confirmation";
 import { auditionMaterialsUrl } from "@/lib/audition-confirmation-model";
 import { deliverAuditionRescheduleNotice, recordAuditionRescheduleNoticeFailure } from "@/lib/audition-reschedule-notification";
@@ -154,6 +155,29 @@ export async function syncExistingAuditionCalendarAction(formData:FormData){
   try{result=await syncAuditionCalendarSlots(projectId,(slots??[]).map((slot)=>String(slot.id)));}catch(error){redirect(calendarPath(projectId,error instanceof Error?error.message:"Calendar sync failed.",true));}
   if(result.status==="skipped")redirect(calendarPath(projectId,"Turn on calendar invitations and save the project settings before synchronizing.",true));
   redirect(calendarPath(projectId,result.warnings.length?`Calendar sync finished with warnings: ${result.warnings.join(" ")}`:"All current audition bookings were synchronized."));
+}
+
+export async function syncGroupCallbackInvitationsAction(formData: FormData) {
+  const projectId = uuid.parse(formData.get("projectId"));
+  await context(projectId);
+  const back = (kind: "success" | "error", message: string) =>
+    `/projects/${projectId}/auditions/control?${new URLSearchParams({ step: "invitations", [kind]: message })}#callback-sessions`;
+  if (!await acceptsProjectOperations(projectId)) {
+    redirect(back("error", "Calendar invitations are paused for this production."));
+  }
+  let result: Awaited<ReturnType<typeof syncSingleGroupCallbackCalendar>>;
+  try {
+    result = await syncSingleGroupCallbackCalendar(projectId);
+  } catch {
+    redirect(back("error", "Callback calendar sync failed. Try syncing again."));
+  }
+  if (!result || result.status === "skipped") {
+    redirect(back("error", "Sync requires calendar invitations to be enabled and one published group callback accepting responses."));
+  }
+  if (result.status !== "synced" || result.warnings.length) {
+    redirect(back("error", `Callback calendar sync needs attention. ${result.warnings.join(" ")}`));
+  }
+  redirect(back("success", "Group callback calendar invitations synced. Applicant responses are unchanged."));
 }
 
 export async function syncAuditionApplicantCalendarAction(formData:FormData){
@@ -340,7 +364,6 @@ export async function createAuditionSessionAction(formData: FormData) {
   const title = z.string().trim().min(1).max(200).parse(formData.get("title"));
   const location = z.string().trim().max(200).parse(formData.get("location"));
   const interval = z.coerce.number().int().min(1).max(240).parse(formData.get("intervalMinutes"));
-  const capacity = z.coerce.number().int().min(1).max(500).parse(formData.get("capacity"));
   const sessionType = z.enum(["appointments", "group_call", "workshop", "walk_in", "callback"]).parse(formData.get("sessionType"));
   const inDirector=formData.get("directorWorkflow")==="yes";
   const saveBack=(message:string,error=false)=>inDirector
@@ -350,7 +373,9 @@ export async function createAuditionSessionAction(formData: FormData) {
   const startsAt = auditionDate(String(formData.get("startsAt") ?? ""), invalidTime);
   const endsAt = auditionDate(String(formData.get("endsAt") ?? ""), invalidTime);
   if(inDirector&&sessionType!=="callback")redirect(saveBack("This step only schedules callbacks.",true));
-  const individualCallbacks=inDirector&&formData.get("callbackFormat")==="individual";
+  const individualCallbacks = inDirector && formData.get("callbackFormat") === "individual";
+  // The existing storage schema requires a positive capacity. Group callbacks use invitations as their limit.
+  const capacity = sessionType === "callback" ? 1 : z.coerce.number().int().min(1).max(500).parse(formData.get("capacity"));
   if(sessionType==="appointments"&&capacity>1&&formData.get("allowMultipleAppointmentBookings")!=="on")redirect(schedulePath(projectId,"Generated appointments allow one applicant per time by default. Confirm that this block intentionally allows multiple people at the same appointment before saving a higher capacity.",true));
   const requestedBookingMode = z.enum(["self_book", "staff_assigned", "walk_in"]).parse(formData.get("bookingMode"));
   const bookingMode=requestedBookingMode;
@@ -392,12 +417,27 @@ export async function updateAuditionSessionAction(formData:FormData){
   const startsAt = auditionDate(String(formData.get("startsAt") ?? ""), invalidTime);
   const endsAt = auditionDate(String(formData.get("endsAt") ?? ""), invalidTime);
   if(!(endsAt>startsAt))redirect(schedulePath(projectId,"Session end must be after its start.",true));
-  const interval=z.coerce.number().int().min(1).max(240).parse(formData.get("intervalMinutes"));const capacity=z.coerce.number().int().min(1).max(500).parse(formData.get("capacity"));const sessionType=z.enum(["appointments","group_call","workshop","walk_in","callback"]).parse(formData.get("sessionType"));if(sessionType==="appointments"&&capacity>1&&formData.get("allowMultipleAppointmentBookings")!=="on")redirect(schedulePath(projectId,"Generated appointments allow one applicant per time by default. Confirm that this block intentionally allows multiple people at the same appointment before saving a higher capacity.",true));const bookingMode=z.enum(["self_book","staff_assigned","walk_in"]).parse(formData.get("bookingMode"));const bookingCategory=z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/).parse(String(formData.get("bookingCategory")??"general").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,""));
+  const interval = z.coerce.number().int().min(1).max(240).parse(formData.get("intervalMinutes"));
+  const sessionType = z.enum(["appointments", "group_call", "workshop", "walk_in", "callback"]).parse(formData.get("sessionType"));
+  const bookingMode = z.enum(["self_book", "staff_assigned", "walk_in"]).parse(formData.get("bookingMode"));
+  const bookingCategory = z.string().trim().min(1).max(80).regex(/^[a-z0-9_]+$/)
+    .parse(String(formData.get("bookingCategory") ?? "general").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
   const autoAssignSessionId=await linkedSessionId(supabase,projectId,formData.get("autoAssignSessionId"),sessionId);
-  const {data:current,error:currentError}=await supabase.from("audition_sessions").select("id,starts_at,ends_at,interval_minutes,capacity,session_type,booking_mode,booking_category").eq("id",sessionId).eq("project_id",projectId).maybeSingle();if(currentError||!current)redirect(schedulePath(projectId,currentError?.message??"Audition block not found.",true));
+  const {data:current,error:currentError}=await supabase.from("audition_sessions").select("id,starts_at,ends_at,interval_minutes,capacity,session_type,booking_mode,booking_category,audition_slots(slot_type)").eq("id",sessionId).eq("project_id",projectId).maybeSingle();if(currentError||!current)redirect(schedulePath(projectId,currentError?.message??"Audition block not found.",true));
+  const individualCallbacks = sessionType === "callback" && current.session_type === "callback" &&
+    (current.audition_slots ?? []).some((slot) => slot.slot_type === "individual");
+  const capacity = sessionType === "callback"
+    ? (current.session_type === "callback" && !individualCallbacks ? Number(current.capacity) : 1)
+    : z.coerce.number().int().min(1).max(500).parse(formData.get("capacity"));
+  if (sessionType === "appointments" && capacity > 1 && formData.get("allowMultipleAppointmentBookings") !== "on") {
+    redirect(schedulePath(projectId, "Generated appointments allow one applicant per time by default. Confirm that this block intentionally allows multiple people at the same appointment before saving a higher capacity.", true));
+  }
+  if (individualCallbacks && Math.ceil((endsAt.getTime() - startsAt.getTime()) / (interval * 60_000)) > 500) {
+    redirect(schedulePath(projectId, "Choose a longer appointment interval or a shorter callback session.", true));
+  }
   const structuralChange=new Date(current.starts_at).getTime()!==startsAt.getTime()||new Date(current.ends_at).getTime()!==endsAt.getTime()||Number(current.interval_minutes)!==interval||Number(current.capacity)!==capacity||current.session_type!==sessionType||current.booking_mode!==bookingMode||current.booking_category!==bookingCategory;
   const dateValue = (name: string) => optionalAuditionDate(formData, name, invalidTime) ?? "";
-  const update={title,location,starts_at:startsAt.toISOString(),ends_at:endsAt.toISOString(),booking_category:bookingCategory,auto_assign_session_id:autoAssignSessionId,interval_minutes:interval,capacity,session_type:sessionType,booking_mode:bookingMode,instructions:z.string().trim().max(4000).parse(formData.get("instructions")),is_published:formData.get("isPublished")==="on",booking_opens_at:dateValue("bookingOpensAt"),booking_closes_at:dateValue("bookingClosesAt"),reschedule_deadline:dateValue("rescheduleDeadline"),cancel_deadline:dateValue("cancelDeadline")};const rows:Array<Record<string,unknown>>=[];if(structuralChange){if(sessionType==="appointments"){for(let cursor=startsAt.getTime();cursor<endsAt.getTime();cursor+=interval*60_000){const slotEnd=Math.min(cursor+interval*60_000,endsAt.getTime());rows.push({starts_at:new Date(cursor).toISOString(),ends_at:new Date(slotEnd).toISOString(),capacity,slot_type:capacity===1?"individual":"group",self_bookable:bookingMode==="self_book"});}}else rows.push({starts_at:startsAt.toISOString(),ends_at:endsAt.toISOString(),capacity,slot_type:sessionType,self_bookable:bookingMode==="self_book"});}
+  const update={title,location,starts_at:startsAt.toISOString(),ends_at:endsAt.toISOString(),booking_category:bookingCategory,auto_assign_session_id:autoAssignSessionId,interval_minutes:interval,capacity,session_type:sessionType,booking_mode:bookingMode,instructions:z.string().trim().max(4000).parse(formData.get("instructions")),is_published:formData.get("isPublished")==="on",booking_opens_at:dateValue("bookingOpensAt"),booking_closes_at:dateValue("bookingClosesAt"),reschedule_deadline:dateValue("rescheduleDeadline"),cancel_deadline:dateValue("cancelDeadline")};const rows:Array<Record<string,unknown>>=[];if(structuralChange){if(sessionType==="appointments" || individualCallbacks){for(let cursor=startsAt.getTime();cursor<endsAt.getTime();cursor+=interval*60_000){const slotEnd=Math.min(cursor+interval*60_000,endsAt.getTime());rows.push({starts_at:new Date(cursor).toISOString(),ends_at:new Date(slotEnd).toISOString(),capacity,slot_type:capacity===1?"individual":"group",self_bookable:bookingMode==="self_book"});}}else rows.push({starts_at:startsAt.toISOString(),ends_at:endsAt.toISOString(),capacity,slot_type:sessionType,self_bookable:bookingMode==="self_book"});}
   const {error:updateError}=await supabase.rpc("update_audition_session_block",{target_project_id:projectId,target_session_id:sessionId,session_payload:update,slot_payload:rows,rebuild_slots:structuralChange});if(updateError)redirect(schedulePath(projectId,updateError.message.includes("already has applicant bookings")?"This block already has applicant bookings. You can still edit its title, location, instructions, deadlines, and visibility, but its times, format, category, interval, booking mode, and capacity are locked to protect those bookings.":updateError.message,true));
   const {error:linkError}=await supabase.from("audition_sessions").update({auto_assign_session_id:autoAssignSessionId}).eq("id",sessionId).eq("project_id",projectId);if(linkError)redirect(schedulePath(projectId,linkError.message,true));
   let calendarWarning="";let calendarUpdated=false;const {data:sessionSlots}=await supabase.from("audition_slots").select("id").eq("session_id",sessionId);try{const result=await syncAuditionCalendarSlots(projectId,(sessionSlots??[]).map((slot)=>String(slot.id)));calendarWarning=result.warnings.join(" ");calendarUpdated=result.status==="synced";}catch(error){calendarWarning=error instanceof Error?error.message:"Calendar sync failed.";}

@@ -7,6 +7,36 @@ import { deleteGoogleCalendarEvent, getGoogleCalendarBridgeCapabilities, upsertG
 type SlotRow={id:string;starts_at:string;ends_at:string|null;google_calendar_event_id:string|null;audition_sessions:{title:string;location:string;project_id:string;session_type:string;archived_at:string|null}|null};
 const uniqueEmails=(values:string[])=>Array.from(new Set(values.map((value)=>value.trim().toLowerCase()).filter((value)=>value.includes("@"))));
 
+async function getSingleGroupCallbackSlot(projectId: string) {
+  const now = new Date().toISOString();
+  const { data, error } = await createSupabaseAdminClient().from("audition_slots")
+    .select("id,slot_type,audition_sessions!inner(project_id,session_type,is_published,booking_mode,archived_at)")
+    .eq("audition_sessions.project_id", projectId).eq("audition_sessions.session_type", "callback")
+    .eq("audition_sessions.is_published", true).eq("audition_sessions.booking_mode", "self_book")
+    .is("audition_sessions.archived_at", null).eq("status", "open")
+    .or(`ends_at.gt.${now},and(ends_at.is.null,starts_at.gt.${now})`).limit(2);
+  if (error) throw error;
+  return data?.length === 1 && data[0].slot_type === "callback" ? String(data[0].id) : null;
+}
+
+async function groupCallbackGuestEmails(projectId: string, slotId: string) {
+  const now = new Date().toISOString();
+  const { data, error } = await createSupabaseAdminClient().from("callback_invitations")
+    .select("audition_submissions!inner(applicant_email,cancelled_at,status)")
+    .eq("project_id", projectId).is("audition_submissions.cancelled_at", null)
+    .neq("audition_submissions.status", "cancelled")
+    .or(`and(status.eq.invited,sent_at.not.is.null,or(expires_at.is.null,expires_at.gt.${now})),and(status.eq.booked,slot_id.eq.${slotId})`);
+  if (error) throw error;
+  const rows = data as unknown as Array<{ audition_submissions: { applicant_email: string } }> | null;
+  return (rows ?? []).map(({ audition_submissions }) => audition_submissions.applicant_email);
+}
+
+export async function syncSingleGroupCallbackCalendar(projectId: string) {
+  if (!ENABLE_GOOGLE_CALENDAR_SYNC) return null;
+  const slotId = await getSingleGroupCallbackSlot(projectId);
+  return slotId ? syncAuditionCalendarSlots(projectId, [slotId]) : null;
+}
+
 export async function removeRetiredAuditionCalendarEvents(projectId:string,scope:{sessionId:string}|{slotIds:string[]}) {
   const admin=createSupabaseAdminClient();
   const query=admin.from("audition_slots").select("id,google_calendar_event_id,audition_sessions!inner(project_id,archived_at)")
@@ -62,6 +92,8 @@ export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[
   if(slotsResult.error)throw slotsResult.error;
   if("error" in directorialResult&&directorialResult.error)throw directorialResult.error;
   const project=projectResult.data;const slots=slotsResult.data;const directorial=directorialResult.data;
+  const groupCallbackSlot = (slots as unknown as SlotRow[] | null)?.some((slot) => slot.audition_sessions?.session_type === "callback")
+    ? await getSingleGroupCallbackSlot(projectId) : null;
   const staffEmails=(directorial??[]).map((row)=>String((row.people as unknown as {email?:string}|null)?.email??""));
   const warnings:string[]=settings.audition_guests_can_see_guests&&!capabilities.auditionGuestVisibility
     ?["Guest lists remain hidden until the Calendar Bridge is updated to version 4."]:[];
@@ -76,7 +108,8 @@ export async function syncAuditionCalendarSlots(projectId:string,slotIds:string[
       if(bookingsError)throw bookingsError;
       submissionIds=(bookings??[]).map((row)=>String(row.submission_id));
       const applicantEmails=(bookings??[]).map((row)=>String((row.audition_submissions as unknown as {applicant_email?:string}|null)?.applicant_email??""));
-      const guestEmails=uniqueEmails([...applicantEmails,...staffEmails,...((settings.additional_guest_emails??[]) as string[])]);
+      const invitedEmails = slot.id === groupCallbackSlot ? await groupCallbackGuestEmails(projectId, slot.id) : [];
+      const guestEmails=uniqueEmails([...applicantEmails,...invitedEmails,...staffEmails,...((settings.additional_guest_emails??[]) as string[])]);
       if(!guestEmails.length){
         if(slot.google_calendar_event_id)await deleteGoogleCalendarEvent(settings.calendar_id,slot.google_calendar_event_id);
         await admin.from("audition_slots").update({google_calendar_event_id:null,google_calendar_sync_status:"not_synced",google_calendar_sync_error:"",google_calendar_synced_at:new Date().toISOString()}).eq("id",slot.id);

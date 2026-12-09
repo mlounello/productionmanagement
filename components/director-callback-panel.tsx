@@ -5,6 +5,9 @@ import { requireUser } from "@/lib/auth";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import type { AuditionRosterSlot } from "@/lib/audition-roster";
+import { EASTERN_TIME_ZONE } from "@/lib/production-time";
+import { syncGroupCallbackInvitationsAction } from "@/app/projects/[projectId]/auditions/actions";
+import { PendingSubmitButton } from "@/components/pending-submit-button";
 
 type RosterRow = {
   id: string;
@@ -28,7 +31,9 @@ export async function DirectorCallbackPanel({ projectId, standalone=false }: { p
   if (!project || !allowed) notFound();
 
   const admin = createSupabaseAdminClient();
-  const { data:sessions, error:sessionError } = await admin.from("audition_sessions").select("id,title,location,starts_at,is_published,audition_slots(id,starts_at)").eq("project_id",projectId).eq("session_type","callback").is("archived_at",null).order("starts_at");
+  const { data:sessions, error:sessionError } = await admin.from("audition_sessions")
+    .select("id,title,location,starts_at,is_published,audition_slots(id,starts_at,slot_type,audition_submission_slots(audition_submissions(cancelled_at)))")
+    .eq("project_id", projectId).eq("session_type", "callback").is("archived_at", null).order("starts_at");
   const titles = new Map((sessions??[]).map((session)=>[String(session.id),String(session.title)]));
   const slots: AuditionRosterSlot[] = (sessions??[]).flatMap((session)=>
     (session.audition_slots??[]).map((slot)=>({id:slot.id,startsAt:slot.starts_at,title:session.title})));
@@ -64,7 +69,31 @@ export async function DirectorCallbackPanel({ projectId, standalone=false }: { p
         <Link className="button secondary" href={`/projects/${projectId}/communications?compose=callbacks#compose`}>Open callback composer</Link>
       </div>
     </div>
-    </>:<section className="panel"><h3>Callback sessions</h3>{sessions?.length?<ul>{sessions.map((session)=><li key={session.id}><strong>{session.title}</strong> · {new Date(session.starts_at).toLocaleString("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:"America/New_York"})} ET · {session.location||"No location"} · {(session.audition_slots??[]).length} slot(s) · {session.is_published?"Published":"Not published"}</li>)}</ul>:<p>No callback session yet. Add one before preparing invitations.</p>}</section>}
+    </>:null}
+    <section className="panel" id="callback-sessions">
+      <h3>Callback sessions</h3>
+      {canManage && sessions?.some((session) => session.is_published && session.audition_slots?.some((slot) => slot.slot_type === "callback")) ?
+        <form action={syncGroupCallbackInvitationsAction} className="stacked-form">
+          <input type="hidden" name="projectId" value={projectId} />
+          <p className="muted">When there’s one shared callback time, sync sends the calendar invitation to everyone already invited. Their ProdMind response stays pending until they reply.</p>
+          <div><PendingSubmitButton pendingLabel="Syncing calendar invitations…">Sync group callback invitations</PendingSubmitButton></div>
+        </form> : null}
+      {sessions?.length ? <ul className="compact-list">{sessions.map((session) => {
+        const sessionSlots = session.audition_slots ?? [];
+        const groupSlot = sessionSlots.length === 1 && sessionSlots[0].slot_type === "callback" ? sessionSlots[0] : null;
+        const bookings = (groupSlot?.audition_submission_slots ?? []) as unknown as Array<{
+          audition_submissions: { cancelled_at: string | null } | null;
+        }>;
+        const booked = bookings.filter(({ audition_submissions }) => audition_submissions?.cancelled_at === null).length;
+        return <li key={session.id}>
+          <p><strong>{session.title}</strong> · {new Date(session.starts_at).toLocaleString("en-US", {
+            dateStyle: "medium", timeStyle: "short", timeZone: EASTERN_TIME_ZONE
+          })} ET · {session.location || "No location"} · {session.is_published ? "Published" : "Not published"}</p>
+          {groupSlot ? <p>Group callback · {booked} confirmed · No RSVP cap</p>
+            : <p>{sessionSlots.length} {sessionSlots.length === 1 ? "appointment" : "appointments"}</p>}
+        </li>;
+      })}</ul> : <p>No callback session yet. Add one before preparing invitations.</p>}
+    </section>
     {sessionError || rosterError ? <p className="setup-warning" role="alert">The callback roster could not be loaded. Refresh or contact production management.</p> :
       <CallbackRoster projectId={projectId} applicants={applicants} slots={slots} showOfferNotes={standalone} />}
   </div>;

@@ -18,7 +18,7 @@ export function DirectorCallbackSetup({projectId}:{projectId:string}){
       <div className="form-row"><label className="field"><span>Starts (Eastern)</span><input type="datetime-local" name="startsAt" required/></label>
         <label className="field"><span>Ends (Eastern)</span><input type="datetime-local" name="endsAt" required/></label></div>
       <div className="form-row"><label className="field"><span>How should applicants book?</span><select name="callbackFormat" value={format} onChange={(event)=>setFormat(event.target.value)}><option value="group">Confirm a group call</option><option value="individual">Pick an individual time</option></select></label>
-        {format==="individual"?<><input type="hidden" name="capacity" value="1"/><label className="field"><span>Minutes per person</span><input type="number" name="intervalMinutes" min={1} max={240} defaultValue={10} required/></label></>:<><input type="hidden" name="intervalMinutes" value="15"/><label className="field"><span>People in the group</span><input name="capacity" type="number" min={1} max={500} defaultValue={20} required/></label></>}
+        {format==="individual"?<><label className="field"><span>Minutes per person</span><input type="number" name="intervalMinutes" min={1} max={240} defaultValue={10} required/></label></>:<><input type="hidden" name="intervalMinutes" value="15"/><p className="muted">Everyone you invite can confirm this group callback.</p></>}
       </div>
       <PendingSubmitButton pendingLabel="Saving callback session…">Save callback session</PendingSubmitButton>
     </form>
