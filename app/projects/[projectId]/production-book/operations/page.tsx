@@ -167,7 +167,7 @@ function AudienceForm({ project, audience }: { project: string; audience?: Audie
     {audience && <input type="hidden" name="audienceId" value={audience.id}/>}
     <div className="form-row">
       <label className="field"><span>Audience name</span><input name="name" required defaultValue={audience?.name}/></label>
-      <label className="field"><span>Short identifier</span><input name="slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" defaultValue={audience?.slug} placeholder="wardrobe-crew"/></label>
+      <label className="field"><span>Book address ending</span><input name="slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" defaultValue={audience?.slug} placeholder="wardrobe-crew"/>{audience && <small>Changing this ending changes the group’s shareable address.</small>}</label>
     </div>
     <label className="field"><span>Role groups, separated by commas</span><input name="roleGroups" defaultValue={audience?.role_groups.join(", ")}/></label>
     <label className="field"><span>Departments, separated by commas</span><input name="departments" defaultValue={audience?.departments.join(", ")}/></label>
