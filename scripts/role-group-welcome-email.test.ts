@@ -50,8 +50,10 @@ test("an accepted participant's welcome includes the private book and profile li
     bodyHtml:template, templateSource:template, projectTitle:"Sample show", roleGroup:"cast",
     profileAccessUrl:"https://example.org/profile-access/sample",
     productionBookUrl:"https://example.org/production-book/sample",
+    bookmarkUrl:"https://example.org/2026/sample-show/production-book/cast",
   });
   assert.match(rendered, /href="https:\/\/example\.org\/production-book\/sample"[^>]*>Open Your Production Book/);
   assert.match(rendered, /href="https:\/\/example\.org\/profile-access\/sample"[^>]*>Open My Production Profile/);
+  assert.match(rendered, /href="https:\/\/example\.org\/2026\/sample-show\/production-book\/cast"/);
   assert.ok(rendered.indexOf("Open Your Production Book") < rendered.indexOf("Best,"));
 });

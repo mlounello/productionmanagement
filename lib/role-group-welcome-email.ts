@@ -5,6 +5,7 @@ type WelcomeEmailLayoutInput = {
   roleGroup: string;
   profileAccessUrl: string;
   productionBookUrl?: string;
+  bookmarkUrl?: string;
 };
 
 function escapeHtml(value: string) {
@@ -76,7 +77,7 @@ export function formatRoleGroupWelcomeEmail(input: WelcomeEmailLayoutInput) {
   const bookBlock = input.productionBookUrl ? `<h2>Your Production Book</h2>
     <p>Find your schedule, calls, updates, and show resources here.</p>
     <p><a href="${escapeHtml(input.productionBookUrl)}">Open Your Production Book</a></p>
-    <p>Save this private link for the run of the show and keep it to yourself.</p>` : "";
+    <p>Keep your private link to yourself.${input.bookmarkUrl ? ` You can also <a href="${escapeHtml(input.bookmarkUrl)}">bookmark your group’s permanent Book address</a>.` : ""}</p>` : "";
   const styledBody = styleBodyMarkup(bookBlock ? insertBeforeEmailSignoff(completedBody, bookBlock) : completedBody);
   const safeProject = escapeHtml(input.projectTitle);
   const safeGroup = escapeHtml(title(input.roleGroup));

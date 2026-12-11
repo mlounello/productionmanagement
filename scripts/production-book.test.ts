@@ -53,3 +53,26 @@ test("individual access adds explicit audiences and requires each resource restr
   assert.equal(visibleBookResource(resource,{visibleTo:scope.visibleTo,personId:"q",departments:new Set(["Scenic"])}),false);
   assert.equal(visibleBookResource(resource,{visibleTo:scope.visibleTo,personId:"p",departments:new Set(["Scenic"])}),true);
 });
+
+// @ts-expect-error Node's built-in TypeScript loader requires the extension.
+import { canOpenBookAudience, productionBookAudiencePath } from "../lib/production-book-address.ts";
+
+test("Book addresses are readable paths with strictly validated segments", () => {
+  const address = {year:"2026",show:"the-country-wife",group:"cast"};
+  assert.equal(productionBookAudiencePath(address),"/2026/the-country-wife/production-book/cast");
+  assert.equal(productionBookAudiencePath({...address,group:"../crew"}),null);
+  assert.equal(productionBookAudiencePath({...address,show:"the/show"}),null);
+  assert.equal(productionBookAudiencePath({...address,year:"2026?access=test"}),null);
+});
+
+test("group entry requires an accepted role and a matching active audience", () => {
+  const cast = {slug:"cast",active:true,role_groups:["cast"],departments:[]};
+  const crew = [{role_group:"crew",department:"Sound"}];
+  assert.equal(canOpenBookAudience(cast,[{role_group:"cast",department:""}],false),true);
+  assert.equal(canOpenBookAudience(cast,crew,false),false);
+  assert.equal(canOpenBookAudience(cast,crew,true),true);
+  assert.equal(canOpenBookAudience(cast,[],true),false);
+  assert.equal(canOpenBookAudience({...cast,active:false},crew,true),false);
+  assert.equal(canOpenBookAudience({...cast,slug:"general"},crew,false),true);
+  assert.equal(canOpenBookAudience({...cast,departments:["Sound"]},crew,false),true);
+});

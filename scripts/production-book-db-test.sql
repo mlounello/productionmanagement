@@ -546,3 +546,19 @@ select 1/(count(*)>0)::int as service_can_read_calendar_fields_used_in_book
 from (select id,project_id,title,starts_at,ends_at,location,status,updated_at
       from app_production_management.calendar_items) calendar;
 reset role;
+
+\ir ../supabase/migrations/202612110300_production_book_friendly_addresses.sql
+select 1/(production_book_slug='local-fixture')::int as existing_book_received_friendly_address
+from app_production_management.projects where slug='local';
+
+insert into app_production_management.projects(title,slug,created_at)
+values ('The Country Wife','country-wife-book-test','2027-01-01T01:00:00Z');
+insert into app_production_management.projects(title,slug,created_at)
+values ('The Country Wife','country-wife-duplicate-test','2027-01-01T02:00:00Z');
+select 1/(production_book_year=2026 and production_book_slug='the-country-wife')::int as book_year_is_eastern
+from app_production_management.projects where slug='country-wife-book-test';
+select 1/(production_book_slug='the-country-wife-2')::int as repeated_titles_have_distinct_addresses
+from app_production_management.projects where slug='country-wife-duplicate-test';
+update app_production_management.projects set title='New title' where slug='country-wife-book-test';
+select 1/(production_book_slug='the-country-wife')::int as book_address_survives_title_changes
+from app_production_management.projects where slug='country-wife-book-test';

@@ -10,23 +10,24 @@ import {
 } from "@/lib/google-group-welcome-policy";
 import { formatRoleGroupWelcomeEmail, removeProparedWelcomeLinks } from "@/lib/role-group-welcome-email";
 import { activeEmailTemplate } from "@/lib/email-template-catalog";
-import { createProductionBookToken, hashProductionBookToken } from "@/lib/production-book";
+import { productionBookAudiencePath } from "@/lib/production-book-address";
+import { createIndividualBookUrl } from "@/lib/production-book-audience-entry";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 type Client = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 type Context = {
   assignmentId: string; projectId: string; personId: string; personName: string; personEmail: string;
   projectTitle: string; roleName: string; roleGroup: string; automationSkipped: boolean; automationSkipReason: string;
-  accepted: boolean; bookEnabled: boolean; welcomeStatus: string; onboardingChecklist: Record<string, unknown>;
+  accepted: boolean; bookEnabled: boolean; bookYear: string; bookSlug: string; welcomeStatus: string; onboardingChecklist: Record<string, unknown>;
 };
 
 async function assignmentContext(supabase: Client, projectId: string, assignmentId: string): Promise<Context> {
-  const { data, error } = await supabase.from("role_assignments").select("id, project_id, person_id, status, google_automation_skipped, google_automation_skip_reason, welcome_email_status, onboarding_checklist, project_roles(name, role_group), people(full_name, preferred_name, email), projects(title, production_book_enabled)").eq("id", assignmentId).eq("project_id", projectId).single();
+  const { data, error } = await supabase.from("role_assignments").select("id, project_id, person_id, status, google_automation_skipped, google_automation_skip_reason, welcome_email_status, onboarding_checklist, project_roles(name, role_group), people(full_name, preferred_name, email), projects(title, production_book_enabled, production_book_year, production_book_slug)").eq("id", assignmentId).eq("project_id", projectId).single();
   if (error || !data) throw new Error(error?.message ?? "Assignment not found.");
   const person = data.people as unknown as { full_name: string; preferred_name: string; email: string } | null;
   const role = data.project_roles as unknown as { name: string; role_group: string } | null;
-  const project = data.projects as unknown as { title: string; production_book_enabled: boolean } | null;
-  return { assignmentId, projectId, personId: String(data.person_id), personName: person?.preferred_name || person?.full_name || "Production team member", personEmail: person?.email?.trim().toLowerCase() || "", projectTitle: project?.title || "Production", roleName: role?.name || "Role", roleGroup: role?.role_group || "", automationSkipped: Boolean(data.google_automation_skipped), automationSkipReason: String(data.google_automation_skip_reason ?? ""), accepted: data.status === "accepted", bookEnabled: Boolean(project?.production_book_enabled), welcomeStatus: String(data.welcome_email_status ?? "not_attempted"), onboardingChecklist: (data.onboarding_checklist ?? {}) as Record<string, unknown> };
+  const project = data.projects as unknown as { title: string; production_book_enabled: boolean; production_book_year:number; production_book_slug:string } | null;
+  return { assignmentId, projectId, personId: String(data.person_id), personName: person?.preferred_name || person?.full_name || "Production team member", personEmail: person?.email?.trim().toLowerCase() || "", projectTitle: project?.title || "Production", roleName: role?.name || "Role", roleGroup: role?.role_group || "", automationSkipped: Boolean(data.google_automation_skipped), automationSkipReason: String(data.google_automation_skip_reason ?? ""), accepted: data.status === "accepted", bookEnabled: Boolean(project?.production_book_enabled), bookYear:String(project?.production_book_year ?? ""), bookSlug:project?.production_book_slug ?? "", welcomeStatus: String(data.welcome_email_status ?? "not_attempted"), onboardingChecklist: (data.onboarding_checklist ?? {}) as Record<string, unknown> };
 }
 
 async function updateOnboardingOutcome(
@@ -95,14 +96,18 @@ async function sendWelcome(
       templateId = template?.id ?? null;
 
       let productionBookUrl: string | undefined;
+      let bookmarkUrl: string | undefined;
       if (includeBook) {
-        const token = createProductionBookToken();
-        const {error} = await admin.from("production_book_access_links").insert({
-          project_id: context.projectId, label: `Welcome email · ${context.personName}`, scope_type: "person",
-          person_id: context.personId, token_hash: hashProductionBookToken(token), created_by: actorUserId,
+        productionBookUrl = await createIndividualBookUrl({
+          projectId:context.projectId,personId:context.personId,label:`Welcome email · ${context.personName}`,actorUserId,
         });
-        if (error) throw new Error("The private Production Book link could not be created.");
-        productionBookUrl = `${SITE_URL.replace(/\/+$/, "")}/production-book/${token}`;
+        const {data: audiences} = await admin.from("production_book_audiences").select("slug,role_groups")
+          .eq("project_id",context.projectId).eq("active",true).order("sort_order").order("slug");
+        const matching = (audiences ?? []).filter(audience=>audience.role_groups.includes(context.roleGroup));
+        const audience = matching.find(item=>item.slug===context.roleGroup.replaceAll("_","-")) ??
+          matching[0] ?? audiences?.find(item=>item.slug==="general");
+        const path = audience && productionBookAudiencePath({year:context.bookYear,show:context.bookSlug,group:audience.slug});
+        if (path) bookmarkUrl = new URL(path,SITE_URL).toString();
       }
       const profileAccess = await createProfileAccessUrl({ id: context.personId, email: context.personEmail }, actorUserId);
       const variables = {
@@ -115,7 +120,7 @@ async function sendWelcome(
         "<p>Hello {{person_name}},</p><p>Welcome to {{project_title}}. You’re joining the production as {{role_name}}.</p>");
       email = {to:context.personEmail,subject,html:formatRoleGroupWelcomeEmail({
         bodyHtml:renderTemplate(templateSource,variables,true), templateSource, projectTitle:context.projectTitle,
-        roleGroup:context.roleGroup, profileAccessUrl:profileAccess.url, productionBookUrl,
+        roleGroup:context.roleGroup, profileAccessUrl:profileAccess.url, productionBookUrl, bookmarkUrl,
       })};
       const {data:message} = await supabase.from("email_messages").insert({
         project_id:context.projectId,person_id:context.personId,template_id:templateId,message_type:"role_group_welcome",

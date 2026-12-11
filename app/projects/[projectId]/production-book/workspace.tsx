@@ -16,7 +16,8 @@ import { attendanceStatusLabels, reportAttendanceSnapshot } from "@/lib/producti
 import { bookReportDefaults, productionReportFields, performanceTimingTotals, reportDepartments, reportFollowUps } from "@/lib/production-report-fields";
 import { FeedbackBanner } from "@/components/ui/feedback-banner";
 import { requireUser } from "@/lib/auth";
-import { DISABLE_OUTBOUND_EMAIL } from "@/lib/config";
+import { productionBookAudiencePath } from "@/lib/production-book-address";
+import { DISABLE_OUTBOUND_EMAIL, SITE_URL } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookModulesAction, saveBookResourceTemplateAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
 
@@ -28,7 +29,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
   await requireUser();
   const supabase = await createSupabaseServerClient();
   const [{data:project},{data:settings},{data:audiences},{data:resources},{data:announcements},{data:events},{data:details},{data:calls},{data:links},{data:roles},{data:assignments}] = await Promise.all([
-    supabase.from("projects").select("id,title,status,venue,starts_on,ends_on,production_book_enabled,production_timezone").eq("id",projectId).maybeSingle(),
+    supabase.from("projects").select("id,title,status,venue,starts_on,ends_on,production_book_enabled,production_timezone,production_book_year,production_book_slug").eq("id",projectId).maybeSingle(),
     supabase.from("production_book_settings").select("overview,venue_details,contact_email,report_types,report_departments,report_defaults,participant_modules").eq("project_id",projectId).maybeSingle(),
     supabase.from("production_book_audiences").select("id,slug,name,description,role_groups,departments,sections,active").eq("project_id",projectId).order("sort_order"),
     supabase.from("production_book_resources").select("id,name,url,description,category,audience_ids,person_ids,department,active,sort_order,staff_only").eq("project_id",projectId).order("sort_order"),
@@ -442,7 +443,17 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
               {item.record_id && <small>Record {item.record_id}</small>}
             </li>)}</ul>}
         </section>}
-        {view === "access" && <section className="panel"><p className="eyebrow">Login-free access</p><h2>Secure links</h2><p className="muted">Credentials are hashed at rest and shown once. Revocation takes effect on the next request.</p><ProductionBookAccessLinkForm projectId={projectId} audiences={audienceRows} people={people}/><ul className="compact-list access-link-list">{(links??[]).map(link=><li key={link.id}><div><strong>{link.label}</strong><span>{link.scope_type} · {link.audience_id?audienceName.get(link.audience_id):link.person_id?'individual':'all'} · {link.revoked_at?'revoked':link.expires_at?`expires ${fmt(link.expires_at)}`:'active'}</span></div>{!link.revoked_at?<form action={revokeAccessLinkAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="id" value={link.id}/><button className="danger compact">Revoke</button></form>:null}</li>)}</ul></section>}
+        {view === "access" && canManageBook && <section className="panel">
+          <h2>Shareable group addresses</h2>
+          <p>These addresses are ready to share. ProdMind checks each person’s accepted role and group access before opening their individual Book.</p>
+          <ul className="compact-list">{audienceRows.filter(audience=>audience.active).map(audience=>{
+            const path = productionBookAudiencePath({year:String(project.production_book_year),show:project.production_book_slug || "",group:audience.slug});
+            if (!path) return null;
+            const url = new URL(path,SITE_URL).toString();
+            return <li key={audience.id}><strong>{audience.name}</strong><a href={url}>{url}</a></li>;
+          })}</ul>
+        </section>}
+        {view === "access" && <section className="panel"><h2>Private links and calendar feeds</h2><p className="muted">Credentials are hashed at rest and shown once. Revocation takes effect on the next request.</p><details><summary>Create a manual link</summary><ProductionBookAccessLinkForm projectId={projectId} audiences={audienceRows} people={people}/></details><ul className="compact-list access-link-list">{(links??[]).map(link=><li key={link.id}><div><strong>{link.label}</strong><span>{link.scope_type} · {link.audience_id?audienceName.get(link.audience_id):link.person_id?'individual':'all'} · {link.revoked_at?'revoked':link.expires_at?`expires ${fmt(link.expires_at)}`:'active'}</span></div>{!link.revoked_at?<form action={revokeAccessLinkAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="id" value={link.id}/><button className="danger compact">Revoke</button></form>:null}</li>)}</ul></section>}
         {view === "updates" && canManageAcknowledgments && <section className="panel" id="acknowledgments"><h2>Schedule acknowledgments</h2>
           <p className="muted">Request acknowledgment with a private link for each person.</p>
           <ProductionBookAcknowledgmentForm projectId={projectId} people={people}
