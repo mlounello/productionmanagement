@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PrintButton } from "@/components/print-button";
 import { ProductionBookDirectory } from "@/components/production-book-directory";
@@ -107,7 +108,7 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
         {participant && !participant.display_name && <section className="participant-book-section">
           <h2>Confirm your production name</h2>
           <p>Choose the name you want the team to see on the face sheet and rosters.</p>
-          <a className="button secondary" href="/profile-access">Open my secure profile</a>
+          <Link className="button secondary" href="/profile-access">Open my secure profile</Link>
         </section>}
         {(sorted.length>0 || contact) && <div className="book-home-top">
           {sorted.length>0 && <section className="book-next-call">
