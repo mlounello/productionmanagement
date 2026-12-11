@@ -283,25 +283,6 @@ export async function applyBookPresetAction(data: FormData) {
   finish(project,"settings",`Template applied. ${result.audiences} audiences added, ${result.showSteps} show entries added.`);
 }
 
-export async function switchBookOnboardingAction(data: FormData) {
-  const { project, db } = await context(data,"manage_book","settings");
-  const enabled = field(data,"onboarding") === "enable";
-  if (enabled) {
-    if (field(data,"confirmOnboarding") !== "on") finish(project,"settings","Confirm that participants can access the native book.",true);
-    const now = new Date().toISOString();
-    const [event,link] = await Promise.all([
-      db.from("production_schedule_details").select("calendar_item_id").eq("project_id",project).eq("publication_status","published").limit(1).maybeSingle(),
-      db.from("production_book_access_links").select("id").eq("project_id",project).is("revoked_at",null)
-        .in("scope_type",["general","audience","person"]).or(`expires_at.is.null,expires_at.gt.${now}`).limit(1).maybeSingle(),
-    ]);
-    if (!event.data || !link.data) finish(project,"settings","Publish an event and create an active participant link before switching onboarding.",true);
-  }
-  const {data:updated,error} = await db.from("projects").update({production_book_onboarding:enabled})
-    .eq("id",project).eq("production_book_enabled",true).select("id").maybeSingle();
-  if (error || !updated) finish(project,"settings","A production manager must update this onboarding setting.",true);
-  finish(project,"settings",enabled ? "Production Book onboarding enabled. Distribute participant links through your approved communication workflow." : "Legacy onboarding restored for this production.");
-}
-
 export async function setBookEmailUpdatesAction(data: FormData) {
   const {project,db} = await context(data,"manage_book","settings");
   const {error} = await db.rpc("set_book_email_preferences",{

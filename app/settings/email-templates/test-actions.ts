@@ -82,7 +82,7 @@ export async function sendEmailTemplateTestAction(formData: FormData) {
     ? removeProparedWelcomeLinks(String(template.body_template)) : String(template.body_template);
   const rendered = sanitizeRichText(renderTemplate(templateSource, variables, true));
   const content = tags.includes("role_group_welcome")
-    ? formatRoleGroupWelcomeEmail({ bodyHtml: rendered, templateSource, projectTitle, roleGroup: parsed.data.roleGroup || "production_team", profileAccessUrl: variables.profile_access_url })
+    ? formatRoleGroupWelcomeEmail({ bodyHtml: rendered, templateSource, projectTitle, roleGroup: parsed.data.roleGroup || "production_team", profileAccessUrl: variables.profile_access_url, productionBookUrl: "#production-book-preview" })
     : tags.includes("publicity_reminder")
       ? formatPublicityReminderEmail({ bodyHtml: rendered, templateSource, projectTitle, profileAccessUrl: variables.profile_access_url, outstandingItems: ["show-specific bio", "headshot", "approve your show bio"] })
       : rendered;

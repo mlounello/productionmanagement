@@ -32,7 +32,7 @@ export async function GET(request: Request, { params }: {params:Promise<{token:s
         detail.rehearsal_objectives, detail.material, ...calls.filter(call=>call.calendar_item_id===event.id).map(call=>`  Report ${time(call.call_at)}`)].filter(Boolean);
     })});
     if (sections.has("directory")) content.push({heading:"Company contact sheet",
-      lines:directory.map(person=>[person.name,person.roles.join(", "),person.email,person.phone].filter(Boolean).join(" | "))});
+      lines:directory.map(person=>[person.group.replaceAll("_"," "),person.name,person.roles.join(", "),person.email].filter(Boolean).join(" | "))});
     if (announcements.length) content.push({heading:"Announcements",lines:announcements.map(item=>`${item.title}: ${item.body}`)});
     if (resources.length) content.push({heading:"Resources",lines:resources.map(item=>`${item.name} | ${item.url}`)});
   }

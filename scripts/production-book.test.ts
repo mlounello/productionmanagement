@@ -21,3 +21,35 @@ test("ICS exports stable UIDs and cancellations", () => {
   assert.match(ics, /UID:e\.p@prodmind/);
   assert.match(ics, /STATUS:CANCELLED/);
 });
+
+// @ts-expect-error Node's built-in TypeScript loader requires the extension.
+import { isStaffBookMaterial, resolveBookVisibility, visibleBookResource } from "../lib/production-book-visibility.ts";
+
+test("group inheritance does not share cast resources with crew or bypass module switches", () => {
+  const audience = (id: string, role_groups: string[], sections: string[]) =>
+    ({ id, slug:id, name:id, active:true, role_groups, departments:[], sections });
+  const audiences = [
+    audience("general",[],["overview","resources"]),
+    audience("cast",["cast"],["directory","resources"]),
+    audience("crew",["crew"],["directory","resources"]),
+  ];
+  const cast = resolveBookVisibility({audiences,includeGeneral:true,roleGroups:new Set(["cast"])});
+  const crew = resolveBookVisibility({audiences,includeGeneral:true,roleGroups:new Set(["crew"]),modules:["directory"]});
+  const resource = {audience_ids:["cast"],person_ids:[],department:""};
+  assert.deepEqual([...crew.audienceIds],["general","crew"]);
+  assert.equal(crew.sections.has("resources"),false);
+  assert.equal(visibleBookResource(resource,{visibleTo:crew.visibleTo,departments:new Set()}),false);
+  assert.equal(visibleBookResource(resource,{visibleTo:cast.visibleTo,departments:new Set()}),true);
+  assert.equal(visibleBookResource({...resource,staff_only:true},{visibleTo:cast.visibleTo,departments:new Set()}),false);
+  assert.equal(isStaffBookMaterial("Drive folder","Production meeting minutes"),true);
+  assert.equal(isStaffBookMaterial("Rehearsal-report archive","General"),true);
+});
+
+test("individual access adds explicit audiences and requires each resource restriction", () => {
+  const scope = resolveBookVisibility({includeGeneral:true,explicitIds:new Set(["a"]),audiences:[
+    {id:"a",slug:"crew-leads",name:"Crew Leads",active:true,role_groups:[],departments:[],sections:["resources"]},
+  ]});
+  const resource = {audience_ids:["a"],person_ids:["p"],department:"Scenic"};
+  assert.equal(visibleBookResource(resource,{visibleTo:scope.visibleTo,personId:"q",departments:new Set(["Scenic"])}),false);
+  assert.equal(visibleBookResource(resource,{visibleTo:scope.visibleTo,personId:"p",departments:new Set(["Scenic"])}),true);
+});

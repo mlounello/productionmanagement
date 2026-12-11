@@ -1,11 +1,12 @@
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { callTargetsPerson, hashProductionBookToken, isUsableAccessLink } from "@/lib/production-book";
-import { defaultBookSections, primaryCalls } from "@/lib/production-operations";
+import { primaryCalls } from "@/lib/production-operations";
+
+import { resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
 
 type LinkRow = { id:string;project_id:string;scope_type:"general"|"audience"|"person"|"calendar";audience_id:string|null;person_id:string|null;expires_at:string|null;revoked_at:string|null };
 type SnapshotCall = { target_type:string; target_id:string|null; target_key:string; call_at:string; release_at:string|null };
 type SnapshotEvent = { id:string; title:string; starts_at:string; ends_at:string|null; location:string; event_type:string; objectives:string; material:string; audience_ids:string[]; calls:SnapshotCall[] };
-type DirectoryPerson = { id:string; name:string; pronouns:string; roles:string[]; departments:string[]; headshot?:string; email?:string; phone?:string };
 type ParticipantAction = {request_id:string;title:string;due_at:string|null;subject_type:"calendar_item"|"announcement"|"call_sheet"};
 
 export async function loadProductionBookAccess(token: string) {
@@ -14,14 +15,14 @@ export async function loadProductionBookAccess(token: string) {
   const { data: rawLink } = await admin.from("production_book_access_links").select("id,project_id,scope_type,audience_id,person_id,expires_at,revoked_at").eq("token_hash",hashProductionBookToken(token)).maybeSingle();
   const link = rawLink as LinkRow|null;
   if (!link || !isUsableAccessLink(link)) return null;
-  const [{data:project},{data:settings},{data:audiences},{data:assignments},{data:explicitAudiences}] = await Promise.all([
+  const [{data:project},{data:settings,error:settingsError},{data:audiences,error:audienceError},{data:assignments,error:assignmentError},{data:explicitAudiences,error:membershipError}] = await Promise.all([
     admin.from("projects").select("id,title,description,venue,starts_on,ends_on,poster_image_url,production_book_enabled,production_timezone").eq("id",link.project_id).maybeSingle(),
-    admin.from("production_book_settings").select("overview,venue_details,contact_email,default_contact_visibility").eq("project_id",link.project_id).maybeSingle(),
-    admin.from("production_book_audiences").select("id,slug,name,sections,role_groups,departments").eq("project_id",link.project_id).eq("active",true).order("sort_order"),
+    admin.from("production_book_settings").select("overview,venue_details,contact_email,default_contact_visibility,participant_modules").eq("project_id",link.project_id).maybeSingle(),
+    admin.from("production_book_audiences").select("id,slug,name,sections,role_groups,departments,active").eq("project_id",link.project_id).eq("active",true).order("sort_order"),
     admin.from("role_assignments").select("id,person_id,role_id,status,assignment_kind,people(id,full_name,preferred_name,email,phone,pronouns,publicity_headshot_url),project_roles!inner(id,project_id,name,role_group,department)").eq("project_id",link.project_id).eq("project_roles.project_id",link.project_id).eq("status","accepted"),
-    link.person_id ? admin.from("production_book_audience_people").select("audience_id").eq("person_id",link.person_id) : Promise.resolve({data:[]})
+    link.person_id ? admin.from("production_book_audience_people").select("audience_id").eq("person_id",link.person_id) : Promise.resolve({data:[],error:null})
   ]);
-  if (!project?.production_book_enabled) return null;
+  if (!project?.production_book_enabled || settingsError || audienceError || assignmentError || membershipError) return null;
   const assignmentRows = assignments??[];
   const personAssignments = link.person_id ? assignmentRows.filter(a=>a.person_id===link.person_id) : [];
   if (link.person_id && !personAssignments.length) return null;
@@ -30,17 +31,15 @@ export async function loadProductionBookAccess(token: string) {
   const departments = new Set(personAssignments.map(a=>(a.project_roles as unknown as {department:string}|null)?.department).filter((v):v is string=>Boolean(v)));
   const roleIds = new Set(personAssignments.map(a=>a.role_id));
   const explicitIds = new Set((explicitAudiences??[]).map(a=>a.audience_id));
-  const audienceIds = new Set<string>((audiences??[]).filter(a=>explicitIds.has(a.id)).map(a=>a.id));
-  if (link.audience_id) audienceIds.add(link.audience_id);
-  for(const audience of audiences??[]) if((audience.role_groups??[]).some((group:string)=>roleGroups.has(group)) ||
-    (audience.departments??[]).some((department:string)=>departments.has(department))) audienceIds.add(audience.id);
-  const general = (audiences ?? []).find(audience => audience.slug === "general");
+  const general = (audiences ?? []).find(audience => audience.active && audience.slug === "general");
   if (link.scope_type === "general" && !general) return null;
-  if (general && link.scope_type !== "audience") audienceIds.add(general.id);
-  const sections = new Set<string>((audiences ?? []).filter(audience => audienceIds.has(audience.id)).flatMap(audience => audience.sections ?? defaultBookSections));
-  const visibleTo = (ids:string[]|null|undefined) => !ids?.length || ids.some(id=>audienceIds.has(id));
+  const { sources, audienceIds, sections, visibleTo } = resolveBookVisibility({
+    audiences: audiences ?? [], modules: settings?.participant_modules, roleGroups, departments, explicitIds,
+    audienceId: link.audience_id, includeGeneral: link.scope_type !== "audience",
+  });
+  const directoryGroups = new Set([...roleGroups, ...sources.filter(audience => audience.slug !== "general").flatMap(audience => audience.role_groups)]);
   const [{data:resources},{data:announcements},{data:eventDetails},{data:calls},{data:callSheets},{data:contactSharing},{data:participantActions}] = await Promise.all([
-    admin.from("production_book_resources").select("id,name,url,description,category,audience_ids,department,person_ids,sort_order").eq("project_id",link.project_id).eq("active",true).order("sort_order"),
+    admin.from("production_book_resources").select("id,name,url,description,category,audience_ids,department,person_ids,sort_order,staff_only").eq("project_id",link.project_id).eq("active",true).order("sort_order"),
     admin.from("production_announcements").select("id,title,body,pinned,audience_ids,department,person_ids,published_at,expires_at").eq("project_id",link.project_id).eq("status","published").order("pinned",{ascending:false}).order("published_at",{ascending:false}),
     admin.from("production_schedule_details").select("calendar_item_id,event_type,rehearsal_objectives,material,publication_status,audience_ids,revision,calendar_items!inner(id,title,starts_at,ends_at,location,status,updated_at)").eq("project_id",link.project_id).eq("calendar_items.project_id",link.project_id).in("publication_status",["published","canceled"]),
     admin.from("production_event_calls").select("id,calendar_item_id,target_type,target_id,target_key,call_at,release_at,notes").eq("project_id",link.project_id).order("call_at"),
@@ -52,7 +51,9 @@ export async function loadProductionBookAccess(token: string) {
       : Promise.resolve({data:[]}),
   ]);
   const now=Date.now();
-  const visibleResources=(resources??[]).filter(r=>visibleTo(r.audience_ids)&&(link.person_id?!r.person_ids?.length||r.person_ids.includes(link.person_id):!r.person_ids?.length)&&(link.person_id?!r.department||departments.has(r.department):!r.department));
+  const visibleResources=(resources??[]).filter(resource => visibleBookResource(resource, {
+    visibleTo, departments, personId: link.person_id,
+  }));
   const visibleAnnouncements=(announcements??[]).filter(a=>(!a.expires_at||new Date(a.expires_at).getTime()>now)&&visibleTo(a.audience_ids)&&(link.person_id?!a.person_ids?.length||a.person_ids.includes(link.person_id):!a.person_ids?.length)&&(link.person_id?!a.department||departments.has(a.department):!a.department));
   const visibleEvents=sections.has("schedule") || sections.has("call-sheets") ? (eventDetails??[]).filter(e=>visibleTo(e.audience_ids)) : [];
   const eventIds=new Set(visibleEvents.map(e=>e.calendar_item_id));
@@ -79,24 +80,23 @@ export async function loadProductionBookAccess(token: string) {
       return { ...event, calls: visibleCalls };
     }) ?? null };
   }) : [];
-  const directory = new Map<string,DirectoryPerson>();
+  const directory = new Map<string,FaceSheetEntry>();
   const directoryConsent = new Map((contactSharing ?? []).map(consent=>[consent.person_id,consent]));
   if (sections.has("directory") && link.scope_type !== "calendar") {
     for (const assignment of assignmentRows) {
       const person = assignment.people as unknown as {id:string;full_name:string;preferred_name:string;pronouns:string;publicity_headshot_url:string;email:string;phone:string} | null;
-      const role = assignment.project_roles as unknown as {name:string;department:string} | null;
-      if (!person) continue;
+      const role = assignment.project_roles as unknown as {name:string;role_group:string;department:string} | null;
+      if (!person || !role || !directoryGroups.has(role.role_group)) continue;
       const consent = directoryConsent.get(person.id);
       const canShowContact = consent && visibleTo(consent.audience_ids);
-      const entry = directory.get(person.id) ?? {
-        id:person.id,name:person.preferred_name || person.full_name,pronouns:person.pronouns,
-        roles:[],departments:[],headshot:person.publicity_headshot_url,
+      const key = `${role.role_group}:${person.id}`;
+      const entry = directory.get(key) ?? {
+        id:person.id,group:role.role_group,name:person.preferred_name?.trim() || person.full_name,
+        roles:[], headshot:person.publicity_headshot_url,
         email:canShowContact && consent.share_email ? person.email : undefined,
-        phone:canShowContact && consent.share_phone ? person.phone : undefined,
       };
-      if (role?.name && !entry.roles.includes(role.name)) entry.roles.push(role.name);
-      if (role?.department && !entry.departments.includes(role.department)) entry.departments.push(role.department);
-      directory.set(person.id,entry);
+      if (role.name && !entry.roles.includes(role.name)) entry.roles.push(role.name);
+      directory.set(key,entry);
     }
   }
   await admin.from("production_book_access_links").update({last_used_at:new Date().toISOString()}).eq("id",link.id);

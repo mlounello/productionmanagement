@@ -511,3 +511,31 @@ select 1/(count(*)=1)::int as call_sheet_keeps_references
 from app_production_management.production_call_sheets where title='Fixture attachments' and
   resource_ids=array[:'shared_resource'::uuid] and announcement_ids=array[:'summary_id'::uuid];
 reset role;
+
+\ir ../supabase/migrations/202607122200_google_group_automation.sql
+insert into app_production_management.production_book_resources(project_id,name,url)
+values ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','Production meeting minutes','https://example.test/minutes');
+
+\ir ../supabase/migrations/202612110200_book_onboarding_and_visibility.sql
+select 1/(count(*)=2)::int as separate_crew_audience_on_existing_enabled_books
+from app_production_management.production_book_audiences where slug='crew' and role_groups=array['crew'];
+select 1/(count(*)=0)::int as crew_no_longer_inherits_production_team
+from app_production_management.production_book_audiences where slug='production-team' and 'crew'=any(role_groups);
+select 1/staff_only::int as existing_minutes_marked_staff_only
+from app_production_management.production_book_resources where name='Production meeting minutes';
+insert into app_production_management.projects(title,slug) values ('Future show','future-show');
+select 1/(count(*)=1)::int as future_show_has_separate_crew
+from app_production_management.production_book_audiences audience
+join app_production_management.projects project on project.id=audience.project_id
+where project.slug='future-show' and audience.slug='crew';
+
+update app_production_management.production_acknowledgment_requests set acknowledged_at=null where id=:'summary_request';
+update app_production_management.production_book_settings
+set participant_modules=array_remove(participant_modules,'announcements')
+where project_id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+set role service_role;
+select 1/(count(*)=0)::int as disabled_module_hides_pending_subject
+from app_production_management.book_pending_participant_actions('fixture-person-book') where request_id=:'summary_request';
+select 1/(not app_production_management.acknowledge_book_item_from_link('fixture-person-book',:'summary_request'))::int
+  as disabled_module_cannot_be_acknowledged_from_book;
+reset role;

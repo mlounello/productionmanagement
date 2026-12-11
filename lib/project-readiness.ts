@@ -25,11 +25,11 @@ export async function loadProjectReadiness(projectId:string,roleGroups:string[],
     supabase.from("project_google_calendar_settings").select("enabled,calendar_id,invite_directorial_team,additional_guest_emails,last_tested_at,last_error").eq("project_id",projectId).maybeSingle(),
     supabase.from("project_conflict_windows").select("id").eq("project_id",projectId).eq("active",true),
     supabase.from("project_conflict_calendars").select("starts_on,ends_on").eq("project_id",projectId).maybeSingle(),
-    supabase.from("projects").select("production_book_onboarding").eq("id",projectId).maybeSingle(),
+    supabase.from("projects").select("production_book_enabled").eq("id",projectId).maybeSingle(),
   ]);
   const setup=setupRow as SetupPreferences|null;
   const choice=(key:keyof Omit<SetupPreferences,"setup_status"|"selected_role_groups">)=>setup?Boolean(setup[key]):true;
-  const usesRoleAcceptance=choice("uses_role_acceptance"),usesGoogleGroups=choice("uses_google_groups"),usesWelcomeEmails=!bookProject?.production_book_onboarding&&choice("uses_propared"),usesPlaybill=choice("uses_playbill"),usesPublicity=choice("uses_publicity"),usesAuditions=choice("uses_auditions"),usesBudget=choice("uses_budget");
+  const usesRoleAcceptance=choice("uses_role_acceptance"),usesGoogleGroups=choice("uses_google_groups"),usesWelcomeEmails=!bookProject?.production_book_enabled&&choice("uses_propared"),usesPlaybill=choice("uses_playbill"),usesPublicity=choice("uses_publicity"),usesAuditions=choice("uses_auditions"),usesBudget=choice("uses_budget");
   const configuredGroups=setup?.selected_role_groups?.length?setup.selected_role_groups:roleGroups;
   const castAcceptanceNeeded=configuredGroups.includes("cast");
   const crewAcceptanceNeeded=configuredGroups.some((group)=>group!=="cast");

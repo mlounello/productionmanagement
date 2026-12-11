@@ -32,12 +32,12 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
   const base = `/production-book/${token}`;
   const pages = [
     {id:"home",label:"Home",enabled:true},
-    {id:"my-calls",label:"My Calls",enabled:Boolean(participant) && sections.has("schedule"),description:"Find your report time"},
-    {id:"schedule",label:"Schedule",enabled:sections.has("schedule"),description:"See rehearsals and performances"},
-    {id:"updates",label:"Updates",enabled:sections.has("announcements") || participantActions.length>0 || Boolean(participant && ack),description:"Read announcements and action items"},
-    {id:"call-sheets",label:"Call Sheets",enabled:sections.has("call-sheets"),description:"Open the published calls for the day"},
-    {id:"resources",label:"Resources",enabled:sections.has("resources"),description:"Find scripts, forms, and links"},
-    {id:"company",label:"Company",enabled:sections.has("directory"),description:"Find people and contact details"},
+    {id:"my-calls",label:"My Calls",enabled:Boolean(participant) && sections.has("schedule") && myCalls.length>0,description:"Find your report time"},
+    {id:"schedule",label:"Schedule",enabled:sections.has("schedule") && sorted.length>0,description:"See rehearsals and performances"},
+    {id:"updates",label:"Updates",enabled:announcements.length>0 || participantActions.length>0 || Boolean(participant && ack),description:"Read announcements and action items"},
+    {id:"call-sheets",label:"Call Sheets",enabled:callSheets.length>0,description:"Open the published calls for the day"},
+    {id:"resources",label:"Resources",enabled:resources.length>0,description:"Find scripts, forms, and links"},
+    {id:"company",label:"Face Sheet",enabled:directory.length>0,description:"Find people and contact details"},
   ].filter(page=>page.enabled);
   const current = pages.find(page=>page.id===view);
   if (!current) notFound();
@@ -75,7 +75,7 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
           return <li key={action.request_id}>
             <strong>{action.title}</strong>{action.due_at && <span>Due {dateTime(action.due_at)}</span>}
             <div className="top-actions">
-              {(view==="home" || target!=="updates") && <a className="button secondary" href={href(target)}>Open {target==="call-sheets" ? "call sheets" : target}</a>}
+              {pages.some(page=>page.id===target) && (view==="home" || target!=="updates") && <a className="button secondary" href={href(target)}>Open {target==="call-sheets" ? "call sheets" : target}</a>}
               <form action={acknowledgeFromMyBookAction}>
                 <input type="hidden" name="token" value={token}/><input type="hidden" name="requestId" value={action.request_id}/>
                 <button aria-label={`Acknowledge ${action.title}`}>I’ve read this</button>
@@ -93,7 +93,7 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
       <div><p className="eyebrow">Production Book</p><h1>{view === "home" ? project.title : current.label}</h1>
         {view !== "home" ? <a className="book-project-link" href={base}>{project.title}</a>
           : participant && <p className="participant-greeting">Hi, {participant.preferred_name || participant.full_name}</p>}
-        {view === "home" && sections.has("overview") && project.venue && <p>{project.venue}</p>}
+        {view === "home" && sections.has("overview") && (settings?.overview || settings?.venue_details || project.starts_on || project.ends_on) && project.venue && <p>{project.venue}</p>}
       </div>
     </header>
     <nav className="participant-book-nav" aria-label="Production Book sections">
@@ -104,8 +104,8 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
       {view==="updates" && ack==="unavailable" && <p role="alert" className="setup-warning">This request was already handled or is no longer current.</p>}
       {view==="updates" && pendingActionsPanel}
       {view === "home" && <>
-        {(sections.has("schedule") || contact) && <div className="book-home-top">
-          {sections.has("schedule") && <section className="book-next-call">
+        {(sorted.length>0 || contact) && <div className="book-home-top">
+          {sorted.length>0 && <section className="book-next-call">
             <p className="eyebrow">{participant ? "Your next call" : "Next on the schedule"}</p>
             {next && (!participant || nextCall) ? <>
               <h2>{next.event.title}</h2>
@@ -114,7 +114,7 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
               {nextCall?.notes && <p className="book-prose">{nextCall.notes}</p>}
             </> : <><h2>{participant ? "No upcoming calls" : "No upcoming events"}</h2>
               <p>{participant ? "Your calls will appear here when stage management publishes them." : "Check back for the published schedule."}</p></>}
-            <a className="button" href={href(participant ? "my-calls" : "schedule")}>{participant ? "Open My Calls" : "Open the schedule"}</a>
+            <a className="button" href={href(participant && myCalls.length ? "my-calls" : "schedule")}>{participant && myCalls.length ? "Open My Calls" : "Open the schedule"}</a>
           </section>}
           {contact && <section className="book-help-card">
             <h2>Need help?</h2><p>If you’re running late, can’t attend, or aren’t sure where to go, tell the production team.</p>
@@ -130,8 +130,8 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
           <a href={href("updates")}>See all updates</a>
         </section>}
       </>}
-      {view === "home" && sections.has("overview") && <section id="overview" className="participant-book-section">
-        <h2>About the production</h2>{(project.starts_on || project.ends_on) && <p>{[project.starts_on,project.ends_on].filter(Boolean).map(dateOnly).join(" – ")}</p>}<p className="book-prose">{settings?.overview || "Production information will appear here as it is published."}</p>
+      {view === "home" && sections.has("overview") && (settings?.overview || settings?.venue_details || project.starts_on || project.ends_on) && <section id="overview" className="participant-book-section">
+        <h2>About the production</h2>{(project.starts_on || project.ends_on) && <p>{[project.starts_on,project.ends_on].filter(Boolean).map(dateOnly).join(" – ")}</p>}{settings?.overview && <p className="book-prose">{settings.overview}</p>}
         {settings?.venue_details && <div className="book-notice"><strong>Venue and arrival</strong><p>{settings.venue_details}</p></div>}
       </section>}
       {view === "my-calls" && <section id="my-calls" className="participant-book-section accent-section">
@@ -156,7 +156,7 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
           <summary>Past events ({past.length})</summary>{renderSchedule(past)}
         </details>}
       </section>}
-      {view === "updates" && <section id="announcements" className="participant-book-section">
+      {view === "updates" && announcements.length>0 && <section id="announcements" className="participant-book-section">
         <h2>Announcements</h2>{announcements.length ? <div className="announcement-grid">
           {announcements.map(item=><article key={item.id} className={item.pinned ? "pinned" : undefined}><h3>{item.title}</h3><p>{item.body}</p><small>{dateTime(item.published_at)}</small></article>)}
         </div> : <p className="muted">No current announcements.</p>}
@@ -190,7 +190,7 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
         </div>
       </section>}
       {view === "company" && <section id="directory" className="participant-book-section">
-        <h2>Find a company member</h2>
+        <h2>Company by production group</h2>
         {directory.length ? <ProductionBookDirectory entries={directory}/> : <p>Company members will appear here after accepting their roles.</p>}
       </section>}
       {view !== "home" && <div className="book-document-actions"><PrintButton label="Print this page"/>

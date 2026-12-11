@@ -13,7 +13,7 @@ import { bookEditorPermissions, bookReportTypes, bookSections, productionDateTim
 import { formatGroupCallOffset, productionSchedulePattern } from "@/lib/production-schedule-pattern";
 import { showKindLabels, showPhaseLabels } from "@/lib/production-show-running";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { addMeetingActionItem, applyBookPresetAction, applySchedulePatternAction, changeBookPermissionAction, completeMeetingActionItem, saveAudienceAction, saveAudienceMembersAction, saveBookAttendanceAction, saveBookPresetAction, saveBookReportConfigurationAction, saveContactSharingAction, saveMeetingAction, saveReportChoicesAction, saveScheduleAction, saveSchedulePatternAction, setBookEmailUpdatesAction, switchBookOnboardingAction } from "./actions";
+import { addMeetingActionItem, applyBookPresetAction, applySchedulePatternAction, changeBookPermissionAction, completeMeetingActionItem, saveAudienceAction, saveAudienceMembersAction, saveBookAttendanceAction, saveBookPresetAction, saveBookReportConfigurationAction, saveContactSharingAction, saveMeetingAction, saveReportChoicesAction, saveScheduleAction, saveSchedulePatternAction, setBookEmailUpdatesAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const tabs = ["schedule", "meetings", "attendance", "notices", "settings"] as const;
@@ -192,7 +192,7 @@ export default async function OperationsPage({ params, searchParams }: {
   const requestedTab = tabs.find(value => value === query.tab) ?? "schedule";
   const db = await createSupabaseServerClient();
   const [projectResult, settings, canSchedule, canReport, canPublish, canSettings, canAudience] = await Promise.all([
-    db.from("projects").select("title,production_book_enabled,production_book_onboarding,production_timezone").eq("id",projectId).maybeSingle(),
+    db.from("projects").select("title,production_book_enabled,production_timezone").eq("id",projectId).maybeSingle(),
     db.from("production_book_settings").select("report_types,report_departments,report_defaults,email_updates_enabled,automatic_ack_reminders_since").eq("project_id",projectId).maybeSingle(),
     ...["manage_schedule","manage_reports","publish","manage_book","manage_audiences"].map(permission =>
       db.rpc("has_production_book_permission",{target_project_id:projectId,requested:permission})),
@@ -202,7 +202,7 @@ export default async function OperationsPage({ params, searchParams }: {
   const enabledReports: string[] = settings.data?.report_types ?? [...bookReportTypes];
   const reportDefaults = bookReportDefaults.safeParse(settings.data?.report_defaults ?? {}).data;
   const available = tabs.filter(tab => ({
-    schedule: canSchedule.data, meetings: canReport.data,
+    schedule: canSchedule.data, meetings: canReport.data && (enabledReports.includes("meeting") || query.tab==="meetings"),
     attendance: canReport.data, notices: canPublish.data, settings: canSettings.data || canAudience.data,
   })[tab]);
   const tab = available.includes(requestedTab) ? requestedTab : available[0];
@@ -310,7 +310,7 @@ export default async function OperationsPage({ params, searchParams }: {
         <Link className="button secondary" href={`/projects/${projectId}/production-book`}>Book workspace</Link></div></div>
     <ProjectWorkspaceNav projectId={projectId} active="production-book"/>
     <nav className="setup-step-nav" aria-label="Operations sections">
-      {available.map(section => <Link aria-current={tab === section ? "page" : undefined} className={tab === section ? "active" : ""} key={section} href={`?tab=${section}`}>{section[0].toUpperCase() + section.slice(1)}</Link>)}
+      {available.filter(item=>item!=="meetings" || enabledReports.includes("meeting")).map(section => <Link aria-current={tab === section ? "page" : undefined} className={tab === section ? "active" : ""} key={section} href={`?tab=${section}`}>{section[0].toUpperCase() + section.slice(1)}</Link>)}
     </nav>
     <FeedbackBanner error={query.error} success={query.success}/>
     {tab === "schedule" && <ProductionBookCalendar zone={zone} events={schedule.map(event=>({
@@ -451,7 +451,11 @@ export default async function OperationsPage({ params, searchParams }: {
         : <p>Email updates are disabled in this production’s settings.</p>}
     </section>}
     {tab === "settings" && <div className="grid two">
-      {canSettings.data && <section className="panel"><h2>Report choices</h2><p>Choose the forms used by this production. Previously saved reports remain in staff history.</p>
+      {canSettings.data && <section className="panel" id="report-choices"><h2>Staff meeting and report forms</h2><p>Turn off a form to hide it from the staff workspace. Saved records remain available to staff.</p>
+        <div className="top-actions">
+          {!enabledReports.includes("meeting") && canReport.data && <Link href={`/projects/${projectId}/production-book/operations?tab=meetings`}>Meeting history</Link>}
+          {!enabledReports.some(type=>type==="rehearsal" || type==="performance") && canReport.data && <Link href={`/projects/${projectId}/production-book/manage/reports`}>Report history</Link>}
+        </div>
         <form action={saveReportChoicesAction}><input type="hidden" name="projectId" value={projectId}/>
           {bookReportTypes.map(type=><label className="checkline" key={type}><input type="checkbox" name="reportType" value={type} defaultChecked={enabledReports.includes(type)}/>{reportLabels[type]}</label>)}
           <button>Save report choices</button>
@@ -479,14 +483,10 @@ export default async function OperationsPage({ params, searchParams }: {
         </form>
       </section>}
       {canSettings.data && <section className="panel"><h2>Participant onboarding</h2>
-        <p>{project.production_book_onboarding ? "ProdMind Production Book is the onboarding source. Send the approved participant links directly." : "This production still uses its existing welcome workflow."}</p>
-        <form className="stacked-form" action={switchBookOnboardingAction}>
-          <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="onboarding" value={project.production_book_onboarding ? "disable" : "enable"}/>
-          {!project.production_book_onboarding && <label className="checkline"><input type="checkbox" name="confirmOnboarding" required/>The correct participant links are ready to distribute.</label>}
-          <button className="secondary">{project.production_book_onboarding ? "Restore legacy welcome workflow" : "Switch to Production Book onboarding"}</button>
-        </form>
+        <p>After role acceptance, the welcome email includes an individual Production Book link. The link uses that person’s current permissions and can be revoked under Participant access.</p>
+        <Link href={`/projects/${projectId}/production-book/manage/access`}>Review participant access</Link>
       </section>}
-      {canAudience.data && <section className="panel"><h2>Audience configuration</h2>
+      {canAudience.data && <section className="panel" id="audience-configuration"><h2>Audience configuration</h2>
         <details className="assignment-card"><summary>New audience</summary><AudienceForm project={projectId}/></details>
         {audiences.map(audience=><details key={audience.id} className="assignment-card"><summary>{audience.name} · {audience.active ? "Active" : "Inactive"}</summary>
           <AudienceForm project={projectId} audience={audience}/>

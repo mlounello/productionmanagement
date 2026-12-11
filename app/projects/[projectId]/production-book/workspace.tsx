@@ -9,16 +9,18 @@ import { ProductionReportForm } from "@/components/production-report-form";
 import { ProductionBookCallSheetForm } from "@/components/production-book-call-sheet-form";
 import { ProductionBookResourceForm } from "@/components/production-book-resource-form";
 import { productionBookTemplateVersion } from "@/lib/production-book-template";
-import { productionDateTime } from "@/lib/production-operations";
+import { bookSections, productionDateTime } from "@/lib/production-operations";
+import { bookGroupName, bookSectionLabels, resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
+import { ProductionBookDirectory } from "@/components/production-book-directory";
 import { attendanceStatusLabels, reportAttendanceSnapshot } from "@/lib/production-attendance";
 import { bookReportDefaults, productionReportFields, performanceTimingTotals, reportDepartments, reportFollowUps } from "@/lib/production-report-fields";
 import { FeedbackBanner } from "@/components/ui/feedback-banner";
 import { requireUser } from "@/lib/auth";
 import { DISABLE_OUTBOUND_EMAIL } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookResourceTemplateAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
+import { activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookModulesAction, saveBookResourceTemplateAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
 
-export type BookWorkspaceQuery = {error?:string;success?:string;draft?:string;page?:string};
+export type BookWorkspaceQuery = {error?:string;success?:string;draft?:string;page?:string;group?:string;person?:string;department?:string};
 
 export async function ProductionBookWorkspace({projectId,query,view="home"}: {
   projectId:string;query:BookWorkspaceQuery;view?:string;
@@ -27,9 +29,9 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
   const supabase = await createSupabaseServerClient();
   const [{data:project},{data:settings},{data:audiences},{data:resources},{data:announcements},{data:events},{data:details},{data:calls},{data:links},{data:roles},{data:assignments}] = await Promise.all([
     supabase.from("projects").select("id,title,status,venue,starts_on,ends_on,production_book_enabled,production_timezone").eq("id",projectId).maybeSingle(),
-    supabase.from("production_book_settings").select("overview,venue_details,contact_email,report_types,report_departments,report_defaults").eq("project_id",projectId).maybeSingle(),
-    supabase.from("production_book_audiences").select("id,slug,name,description,role_groups,sections,active").eq("project_id",projectId).order("sort_order"),
-    supabase.from("production_book_resources").select("id,name,url,description,category,audience_ids,person_ids,department,active,sort_order").eq("project_id",projectId).order("sort_order"),
+    supabase.from("production_book_settings").select("overview,venue_details,contact_email,report_types,report_departments,report_defaults,participant_modules").eq("project_id",projectId).maybeSingle(),
+    supabase.from("production_book_audiences").select("id,slug,name,description,role_groups,departments,sections,active").eq("project_id",projectId).order("sort_order"),
+    supabase.from("production_book_resources").select("id,name,url,description,category,audience_ids,person_ids,department,active,sort_order,staff_only").eq("project_id",projectId).order("sort_order"),
     supabase.from("production_announcements").select("id,title,body,status,pinned,published_at,audience_ids,department,person_ids,expires_at").eq("project_id",projectId).order("created_at",{ascending:false}),
     supabase.from("calendar_items").select("id,title,starts_at,ends_at,location,status,description").eq("project_id",projectId).order("starts_at"),
     supabase.from("production_schedule_details").select("calendar_item_id,event_type,rehearsal_objectives,material,publication_status,audience_ids,revision").eq("project_id",projectId),
@@ -97,12 +99,17 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     return call.target_key.replaceAll("_"," ");
   };
 
-  const [resourceTemplates,templatePermission,activity] = await Promise.all([
+  const [resourceTemplates,templatePermission,activity,staffRoster,explicitMembers] = await Promise.all([
     view==="resources" ? supabase.from("production_book_templates").select("id,configuration")
       .eq("active",true).not("configuration->resource","is",null).order("name").limit(40) : null,
     view==="resources" ? supabase.rpc("has_app_role",{allowed_roles:["admin","producer"]}) : null,
     view==="activity" && canManageBook ? supabase.from("production_book_activity").select("id,record_type,record_id,actor_id,action,status,occurred_at")
       .eq("project_id",projectId).order("occurred_at",{ascending:false}).order("id",{ascending:false}).limit(100) : null,
+    view==="face-sheet" && canManageBook ? supabase.from("role_assignments").select("person_id,role_id,people(full_name,preferred_name,email,publicity_headshot_url)")
+      .eq("project_id",projectId).eq("status","accepted") : null,
+    view==="access" && canManageBook && acceptedIds.has(query.person ?? "") && audienceRows.length
+      ? supabase.from("production_book_audience_people").select("audience_id").in("audience_id",audienceRows.map(audience=>audience.id)).eq("person_id",query.person!)
+      : null,
   ]);
   const resourceFormProps = {
     projectId,audiences:audienceRows.filter(a=>a.active),
@@ -110,19 +117,60 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     departments:[...new Set((roles ?? []).map(role=>String(role.department ?? "")).filter(Boolean))].sort(),
   };
   const sheetFormProps = {
-    projectId,audiences:resourceFormProps.audiences,resources:(resources ?? []).filter(resource=>resource.active),
+    projectId,audiences:resourceFormProps.audiences,resources:(resources ?? []).filter(resource=>resource.active && !resource.staff_only),
     announcements:(announcements ?? []).filter(item=>item.status==="published").map(item=>({id:item.id,name:item.title})),
     canPublish:Boolean(canPublish),
   };
   const resourceTemplateSchema = z.object({resource:z.object({name:z.string(),url:z.string().url(),description:z.string()})});
   const base = `/projects/${projectId}/production-book`;
+  const modules = settings?.participant_modules ?? bookSections;
+  const groups = [...new Set(audienceRows.flatMap(audience=>audience.role_groups).concat((roles ?? []).map(role=>role.role_group)))].filter(Boolean).sort();
+  const previewPerson = acceptedPeople.find(person=>person.id===query.person);
+  const previewGroup = groups.find(group=>group===query.group) ?? groups[0];
+  const previewDepartments = [...new Set((roles ?? []).filter(role=>role.role_group===previewGroup).map(role=>role.department).filter(Boolean))].sort();
+  const previewRoles = previewPerson ? (roles ?? []).filter(role => (assignments ?? []).some(assignment =>
+    assignment.status==="accepted" && assignment.person_id===previewPerson.id && assignment.role_id===role.id
+  )) : [];
+  const departmentsToPreview = new Set(previewPerson ? previewRoles.map(role=>role.department)
+    : previewDepartments.filter(department=>department===query.department));
+  const groupScope = resolveBookVisibility({
+    audiences:audienceRows, modules, includeGeneral:true,
+    roleGroups:new Set(previewPerson ? previewRoles.map(role=>role.role_group) : previewGroup ? [previewGroup] : []),
+    departments:departmentsToPreview, explicitIds:new Set((explicitMembers?.data ?? []).map(row=>row.audience_id)),
+  });
+  const canPreviewItem = (item: {audience_ids:string[];person_ids?:string[];department?:string}) => visibleBookResource({
+    audience_ids:item.audience_ids, person_ids:item.person_ids ?? [], department:item.department ?? "",
+  }, {visibleTo:groupScope.visibleTo, departments:departmentsToPreview, personId:previewPerson?.id});
+  const groupItems: {section:string;items:{name:string;audiences:string[]}[]}[] = [
+    {section:"resources", items:(resources ?? []).filter(item=>item.active && !item.staff_only && canPreviewItem(item)).map(item=>({name:item.name,audiences:item.audience_ids}))},
+    {section:"announcements", items:(announcements ?? []).filter(item=>item.status==="published" && (!item.expires_at || Date.parse(item.expires_at)>Date.now()) && canPreviewItem(item)).map(item=>({name:item.title,audiences:item.audience_ids}))},
+    {section:"schedule", items:(details ?? []).filter(item=>["published","canceled"].includes(item.publication_status) && canPreviewItem(item)).flatMap(item=>{
+      const event=(events ?? []).find(event=>event.id===item.calendar_item_id);
+      return event ? [{name:event.title,audiences:item.audience_ids}] : [];
+    })},
+    {section:"call-sheets", items:(bookSheets ?? []).filter(item=>item.status==="published" && canPreviewItem(item)).map(item=>({name:item.title,audiences:item.audience_ids}))},
+  ];
+  const faceRows = new Map<string, FaceSheetEntry>();
+  for (const assignment of staffRoster?.data ?? []) {
+    const role = (roles ?? []).find(item=>item.id===assignment.role_id);
+    const person = assignment.people as unknown as {full_name:string;preferred_name:string;email:string;publicity_headshot_url:string} | null;
+    if (!role || !person) continue;
+    const key = `${role.role_group}:${assignment.person_id}`;
+    const row: FaceSheetEntry = faceRows.get(key) ?? {
+      id:assignment.person_id, group:role.role_group, name:person.preferred_name?.trim() || person.full_name,
+      roles:[], email:person.email, headshot:person.publicity_headshot_url,
+    };
+    if (role.name && !row.roles.includes(role.name)) row.roles.push(role.name);
+    faceRows.set(key,row);
+  }
   const pageLinks = [
     {id:"home",label:"Overview",href:base,description:"Open the production workspace",enabled:true},
     {id:"calls",label:"Calls & sheets",href:`${base}/manage/calls`,description:"Assign report times and publish daily call sheets",enabled:true},
     {id:"updates",label:"Updates",href:`${base}/manage/updates`,description:"Post announcements and track acknowledgments",enabled:true},
     {id:"resources",label:"Resources",href:`${base}/manage/resources`,description:"Manage the links and materials students need",enabled:true},
     {id:"access",label:"Participant access",href:`${base}/manage/access`,description:"Create and revoke Book links",enabled:true},
-    {id:"reports",label:"Reports",href:`${base}/manage/reports`,description:"Prepare rehearsal and performance reports",enabled:Boolean(canManageReports)},
+    {id:"face-sheet",label:"Face Sheet",href:`${base}/manage/face-sheet`,description:"See accepted cast and crew by production group",enabled:Boolean(canManageBook)},
+    {id:"reports",label:"Reports",href:`${base}/manage/reports`,description:"Prepare rehearsal and performance reports",enabled:Boolean(canManageReports) && (enabledReportTypes.some(type=>type==="rehearsal" || type==="performance") || view==="reports")},
     {id:"settings",label:"Book settings",href:`${base}/manage/settings`,description:"Set the overview, contact, and time zone",enabled:true},
     {id:"activity",label:"Activity",href:`${base}/manage/activity`,description:"Review recent changes to the Book",enabled:Boolean(canManageBook)},
   ].filter(page=>page.enabled);
@@ -290,15 +338,63 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
             {(reportResult?.data?.length ?? 0)>25 && <Link className="button secondary" href={`?page=${reportPage+1}`}>Older reports</Link>}
           </nav>
         </section>}
-        {view === "access" && <section className="panel"><p className="eyebrow">Audiences</p><h2>Shared views</h2><ul className="compact-list">{audienceRows.map(a=><li key={a.id}><strong>{a.name}</strong><span>{a.role_groups.length?a.role_groups.join(', ').replaceAll('_',' '):'All production'} · {a.sections.length} sections</span></li>)}</ul></section>}
+        {view === "access" && canManageBook && <section className="panel">
+          <div className="section-heading"><div><h2>Access by production group</h2>
+            <p className="muted">Review the modules and published items inherited by a group. Preview an accepted participant to include all their roles, departments, and individual grants.</p></div>
+            <Link className="button secondary" href={`${base}/operations?tab=settings#audience-configuration`}>Manage audiences</Link></div>
+          <form className="form-row" method="get">
+            <label className="field"><span>Production group</span><select name="group" defaultValue={previewGroup}>
+              {groups.map(group=><option key={group} value={group}>{bookGroupName(group)}</option>)}</select></label>
+            <label className="field"><span>Department within {previewGroup ? bookGroupName(previewGroup) : "this group"}</span><select name="department" defaultValue={query.department ?? ""}>
+              <option value="">Group-wide access</option>{previewDepartments.map(dept=><option key={dept}>{dept}</option>)}</select></label>
+            <label className="field"><span>Accepted participant</span><select name="person" defaultValue={previewPerson?.id ?? ""}>
+              <option value="">Group or department only</option>{acceptedPeople.map(person=><option key={person.id} value={person.id}>{person.full_name}</option>)}</select></label>
+            <button className="secondary">Preview access</button>
+          </form>
+          {explicitMembers?.error && <p role="alert">Individual grants could not be loaded.</p>}
+          <h3>{previewPerson?.full_name ?? (previewGroup ? bookGroupName(previewGroup) : "General Production")}</h3>
+          <p><strong>Inherited audiences</strong> {groupScope.sources.map(audience=>audience.name).join(" · ") || "None"}</p>
+          <p className="setup-warning">General Production modules and unscoped items are shared. A participant with multiple roles, departments, or individual grants can inherit additional access. Meeting minutes, staff reports, and resources marked Staff only are excluded.</p>
+          <div className="book-access-grid">
+            {bookSections.map(section=>{
+              const matching = groupItems.find(item=>item.section===section)?.items;
+              const sources = groupScope.sources.filter(audience=>audience.sections.includes(section));
+              return <details className="assignment-card" key={section}>
+                <summary><strong>{bookSectionLabels[section]}</strong><span>
+                  {!modules.includes(section) ? "Off for this production" : !groupScope.sections.has(section) ? "Not granted" : matching ? `${matching.length} published` : "Granted"}
+                </span></summary>
+                {groupScope.sections.has(section) && <>
+                  <p>Granted by {sources.map(audience=>audience.name).join(", ")}.</p>
+                  {matching?.length ? <ul>{matching.map((item,index)=><li key={index}>{item.name} · {item.audiences.length ? item.audiences.map(id=>audienceName.get(id)).filter(Boolean).join(", ") : "Shared across audiences"}</li>)}</ul>
+                    : matching && <p>Hidden from the participant menu until there is content.</p>}
+                  {section==="directory" && <p>Participants see rows in their assigned production groups and groups included in their granted audiences. Email appears only when sharing is approved.</p>}
+                </>}
+              </details>;
+            })}
+          </div>
+        </section>}
+        {view==="face-sheet" && canManageBook && <section className="panel">
+          <h2>Company by production group</h2>
+          <p className="muted">The staff face sheet updates as people accept roles and edit their profiles.</p>
+          {staffRoster?.error ? <p role="alert">The face sheet could not be loaded.</p> : <ProductionBookDirectory entries={[...faceRows.values()]}/>}
+        </section>}
+        {view==="settings" && canManageBook && <section className="panel"><h2>Participant modules</h2>
+          <p>Choose which sections are available for this production. Audience permissions still apply, and empty sections stay out of the participant menu.</p>
+          <form className="stacked-form" action={saveBookModulesAction}>
+            <input type="hidden" name="projectId" value={projectId}/>
+            {bookSections.map(section=><label className="checkline" key={section}><input type="checkbox" name="module" value={section} defaultChecked={modules.includes(section)}/>{bookSectionLabels[section]}</label>)}
+            <button>Save participant modules</button>
+          </form>
+          <Link href={`${base}/operations?tab=settings#report-choices`}>Configure staff meeting and report forms</Link>
+        </section>}
         {view === "resources" && <section className="panel"><h2>Production resources</h2>
           <details className="assignment-card"><summary>Add a link or material</summary>
             <ProductionBookResourceForm {...resourceFormProps}/>
           </details>
           {(resources ?? []).map(resource=><details className="assignment-card" key={resource.id}>
-            <summary><strong>{resource.name}</strong><span>{resource.category}{resource.active ? "" : " · Inactive"}</span></summary>
+            <summary><strong>{resource.name}</strong><span>{resource.category}{resource.staff_only ? " · Staff only" : ""}{resource.active ? "" : " · Inactive"}</span></summary>
             <ProductionBookResourceForm {...resourceFormProps} resource={resource}/>
-            {templatePermission?.data && !resource.audience_ids.length && !resource.person_ids.length && !resource.department &&
+            {templatePermission?.data && !resource.staff_only && !resource.audience_ids.length && !resource.person_ids.length && !resource.department &&
               <form action={saveBookResourceTemplateAction} className="stacked-form">
                 <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="resourceId" value={resource.id}/>
                 <label className="checkline"><input type="checkbox" name="confirmReusable" required/>This link is appropriate for future productions.</label>

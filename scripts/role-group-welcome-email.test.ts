@@ -43,3 +43,15 @@ test("removes legacy welcome links while preserving the private profile, mailto,
   assert.match(result, /mailto:\{\{google_group_email\}\}/);
   assert.match(result, /example\.net\/rehearsal/);
 });
+
+test("an accepted participant's welcome includes the private book and profile links", () => {
+  const template = "<p>Welcome.</p><p>Best,<br>Stage Management</p>";
+  const rendered = formatRoleGroupWelcomeEmail({
+    bodyHtml:template, templateSource:template, projectTitle:"Sample show", roleGroup:"cast",
+    profileAccessUrl:"https://example.org/profile-access/sample",
+    productionBookUrl:"https://example.org/production-book/sample",
+  });
+  assert.match(rendered, /href="https:\/\/example\.org\/production-book\/sample"[^>]*>Open Your Production Book/);
+  assert.match(rendered, /href="https:\/\/example\.org\/profile-access\/sample"[^>]*>Open My Production Profile/);
+  assert.ok(rendered.indexOf("Open Your Production Book") < rendered.indexOf("Best,"));
+});

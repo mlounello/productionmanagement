@@ -4,6 +4,7 @@ type WelcomeEmailLayoutInput = {
   projectTitle: string;
   roleGroup: string;
   profileAccessUrl: string;
+  productionBookUrl?: string;
 };
 
 function escapeHtml(value: string) {
@@ -58,7 +59,7 @@ function styleBodyMarkup(bodyHtml: string) {
     .replace(/<blockquote>/gi, '<blockquote style="margin:24px 0;padding:18px 20px;background:#f1f7f4;border-left:4px solid #0b6b4f;color:#344a43">');
 
   styled = styled.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_full, attributes: string, label: string) => {
-    const callToAction = /Open (?:My Production Profile|Production Book|Production Profile)/i.test(label.replace(/<[^>]+>/g, ""));
+    const callToAction = /Open (?:My Production Profile|Your Production Book|Production Book|Production Profile)/i.test(label.replace(/<[^>]+>/g, ""));
     const linkStyle = callToAction
       ? "display:inline-block;background:#0b6b4f;color:#ffffff;padding:12px 18px;border-radius:6px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:700"
       : "color:#086348;text-decoration:underline;font-weight:600";
@@ -72,7 +73,11 @@ export function formatRoleGroupWelcomeEmail(input: WelcomeEmailLayoutInput) {
   const completedBody = needsProfileBlock
     ? insertBeforeEmailSignoff(input.bodyHtml, profileAccessBlock(input.profileAccessUrl))
     : input.bodyHtml;
-  const styledBody = styleBodyMarkup(completedBody);
+  const bookBlock = input.productionBookUrl ? `<h2>Your Production Book</h2>
+    <p>Find your schedule, calls, updates, and show resources here.</p>
+    <p><a href="${escapeHtml(input.productionBookUrl)}">Open Your Production Book</a></p>
+    <p>Save this private link for the run of the show and keep it to yourself.</p>` : "";
+  const styledBody = styleBodyMarkup(bookBlock ? insertBeforeEmailSignoff(completedBody, bookBlock) : completedBody);
   const safeProject = escapeHtml(input.projectTitle);
   const safeGroup = escapeHtml(title(input.roleGroup));
   return `<div data-pm-email-brand="siena" style="margin:0;padding:0;background:#eef3f0">

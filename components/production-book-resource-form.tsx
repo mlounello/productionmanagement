@@ -2,7 +2,7 @@ import { createResourceAction } from "@/app/projects/[projectId]/production-book
 
 type Option = {id:string;name:string};
 type Resource = {
-  id:string;name:string;url:string;description:string;category:string;sort_order:number;active:boolean;
+  id:string;name:string;url:string;description:string;category:string;sort_order:number;active:boolean;staff_only:boolean;
   audience_ids:string[];person_ids:string[];department:string;
 };
 
@@ -21,6 +21,8 @@ export function ProductionBookResourceForm({projectId,audiences,people,departmen
       <label className="field"><span>Display order</span><input type="number" min={0} max={9999} name="sortOrder" defaultValue={resource?.sort_order ?? 0}/></label>
     </div>
     <label className="field"><span>Description</span><textarea name="description" rows={2} maxLength={2000} defaultValue={resource?.description}/></label>
+    <label className="checkline"><input type="checkbox" name="staffOnly" defaultChecked={resource?.staff_only}/>Staff only</label>
+    <p className="muted">Meeting minutes and rehearsal reports are staff-only. When linking from Drive, also restrict sharing in Drive.</p>
     <details open={Boolean(resource?.audience_ids.length || resource?.person_ids.length || resource?.department) || undefined}>
       <summary>Limit who can see this link</summary>
       <fieldset><legend>Audiences</legend>
@@ -40,7 +42,7 @@ export function ProductionBookResourceForm({projectId,audiences,people,departmen
           </label>)}
         </div>
       </fieldset>}
-      <p className="muted">Leave all fields empty to share with everyone who can view Resources. When you choose multiple restrictions, a person needs to match each one.</p>
+      <p className="muted">With Staff only cleared and no audience, department, or person selected, everyone with the Resources module can see this link. Each restriction you select must match.</p>
     </details>
     {resource && <label className="checkline"><input type="checkbox" name="active" defaultChecked={resource.active}/>Active resource</label>}
     <button>{resource ? "Save resource" : "Add resource"}</button>

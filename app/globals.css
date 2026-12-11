@@ -3650,3 +3650,17 @@ a.readiness-main:hover { color: var(--siena-green); }
 .audition-reschedule-dialog::backdrop {
   background: rgb(0 0 0 / 45%);
 }
+
+.book-face-group { margin-block: 1.25rem; }
+.book-face-scroll { overflow-x: auto; }
+.book-face-table { width: 100%; border-collapse: collapse; text-align: left; }
+.book-face-table th, .book-face-table td { padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.book-face-table thead { color: var(--muted); font-size: 0.85rem; }
+.book-face-table img, .book-face-placeholder { width: 64px; height: 64px; aspect-ratio: 1; border-radius: 6px; object-fit: cover; }
+.book-face-placeholder { display: grid; place-items: center; background: var(--wash); color: var(--siena-green); font-weight: 700; }
+.book-face-table td:last-child { overflow-wrap: anywhere; }
+.book-access-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 1rem; }
+@media print {
+  .book-face-group tr { break-inside: avoid; }
+  .book-directory-controls { display: none; }
+}

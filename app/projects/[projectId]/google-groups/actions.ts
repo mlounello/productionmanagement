@@ -104,6 +104,7 @@ export async function sendRoleGroupWelcomeTestAction(formData: FormData) {
     projectTitle: String(project.title),
     roleGroup: roleGroupSlug,
     profileAccessUrl: variables.profile_access_url,
+    productionBookUrl: "#production-book-preview",
   });
   const html = `<div style="margin:0;padding:12px;background:#fff3cd;border-bottom:1px solid #e6cc75;font-family:Arial,Helvetica,sans-serif"><strong>Test email:</strong> This preview was sent only to ${toEmail}. It did not contact the Google Group or mark a welcome email as delivered.</div>${preview}`;
   try {

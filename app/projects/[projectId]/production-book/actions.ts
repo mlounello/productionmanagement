@@ -12,6 +12,8 @@ import { queueBookReminderEmails } from "@/lib/production-book-reminder-email";
 import { productionBookTemplateVersion } from "@/lib/production-book-template";
 import { performanceTimingTotals, productionReportFields, reportDepartments, reportFollowUps } from "@/lib/production-report-fields";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { isStaffBookMaterial } from "@/lib/production-book-visibility";
+import { bookSections } from "@/lib/production-operations";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const uuid = z.string().uuid();
@@ -64,6 +66,17 @@ export async function saveBookSettingsAction(formData: FormData) {
   redirect(bookSectionPath(projectId, "settings", "Production Book settings saved."));
 }
 
+export async function saveBookModulesAction(formData: FormData) {
+  const user = await requireUser();
+  const projectId = uuid.parse(formData.get("projectId"));
+  const modules = z.array(z.enum(bookSections)).max(bookSections.length).parse(formData.getAll("module"));
+  const supabase = await manager(projectId);
+  const { error } = await supabase.from("production_book_settings").upsert({
+    project_id: projectId, participant_modules: [...new Set(modules)], updated_by: user.id,
+  }, { onConflict: "project_id" });
+  redirect(bookSectionPath(projectId, "settings", error ? "Could not save participant modules." : "Participant modules saved.", Boolean(error)));
+}
+
 export async function createResourceAction(formData: FormData) {
   const user = await requireUser();
   const parsed = z.object({
@@ -80,7 +93,7 @@ export async function createResourceAction(formData: FormData) {
   const supabase = await manager(parsed.data.projectId, "manage_resources");
   const {projectId,id,name,url,description,category,audienceIds,personIds,department,order} = parsed.data;
   const resource = {name,url,description,category,audience_ids:audienceIds,person_ids:personIds,department,
-    sort_order:order,active:!id || formData.get("active")==="on"};
+    sort_order:order,active:!id || formData.get("active")==="on",staff_only:formData.get("staffOnly")==="on" || isStaffBookMaterial(name,category)};
   const result = id
     ? await supabase.from("production_book_resources").update(resource).eq("project_id",projectId).eq("id",id).select("id").maybeSingle()
     : await supabase.from("production_book_resources").insert({ project_id: projectId, ...resource, created_by: user.id }).select("id").single();
