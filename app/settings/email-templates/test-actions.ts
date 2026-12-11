@@ -7,7 +7,7 @@ import { requireUser } from "@/lib/auth";
 import { SITE_URL } from "@/lib/config";
 import { renderTemplate, sendHtmlEmail } from "@/lib/outbound-email";
 import { sanitizeRichText } from "@/lib/rich-text";
-import { formatRoleGroupWelcomeEmail } from "@/lib/role-group-welcome-email";
+import { formatRoleGroupWelcomeEmail, removeProparedWelcomeLinks } from "@/lib/role-group-welcome-email";
 import { formatPublicityReminderEmail } from "@/lib/publicity-reminder-email";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
@@ -45,7 +45,7 @@ export async function sendEmailTemplateTestAction(formData: FormData) {
     supabase.from("email_templates").select("id,name,subject_template,body_template,usage_tags").eq("id", parsed.data.templateId).eq("active", true).maybeSingle(),
     parsed.data.projectId ? supabase.from("projects").select("title").eq("id", parsed.data.projectId).maybeSingle() : Promise.resolve({ data: null }),
     parsed.data.projectId && parsed.data.roleGroup
-      ? supabase.from("project_role_group_google_settings").select("active_google_group_email,propared_role_group_link").eq("project_id", parsed.data.projectId).eq("role_group", parsed.data.roleGroup).maybeSingle()
+      ? supabase.from("project_role_group_google_settings").select("active_google_group_email").eq("project_id", parsed.data.projectId).eq("role_group", parsed.data.roleGroup).maybeSingle()
       : Promise.resolve({ data: null }),
     parsed.data.projectId ? supabase.from("project_publicity_settings").select("bio_due_on,headshot_due_on").eq("project_id", parsed.data.projectId).maybeSingle() : Promise.resolve({ data: null })
   ]);
@@ -61,7 +61,6 @@ export async function sendEmailTemplateTestAction(formData: FormData) {
     role_name: parsed.data.roleName,
     role_group: (parsed.data.roleGroup || "production_team").replace(/_/g, " "),
     google_group_email: String(group?.active_google_group_email ?? "sample-production-group@siena.edu"),
-    propared_rolegroup_link: String(group?.propared_role_group_link ?? base),
     profile_access_url: `${base}/profile-access`,
     role_acceptance_url: base,
     callback_response_url: `${base}/callbacks/00000000-0000-0000-0000-000000000000`,
@@ -78,9 +77,10 @@ export async function sendEmailTemplateTestAction(formData: FormData) {
     recognition_description: "A sample recognition description."
   };
   const subject = `[TEST] ${renderTemplate(template.subject_template, variables)}`;
-  const templateSource = String(template.body_template);
-  const rendered = sanitizeRichText(renderTemplate(templateSource, variables, true));
   const tags = template.usage_tags ?? [];
+  const templateSource = tags.includes("role_group_welcome") || tags.includes("role_acceptance")
+    ? removeProparedWelcomeLinks(String(template.body_template)) : String(template.body_template);
+  const rendered = sanitizeRichText(renderTemplate(templateSource, variables, true));
   const content = tags.includes("role_group_welcome")
     ? formatRoleGroupWelcomeEmail({ bodyHtml: rendered, templateSource, projectTitle, roleGroup: parsed.data.roleGroup || "production_team", profileAccessUrl: variables.profile_access_url })
     : tags.includes("publicity_reminder")

@@ -11,7 +11,7 @@ import { renderTemplate, sendHtmlEmail } from "@/lib/outbound-email";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { SITE_URL } from "@/lib/config";
 import { sanitizeRichText } from "@/lib/rich-text";
-import { formatRoleGroupWelcomeEmail } from "@/lib/role-group-welcome-email";
+import { formatRoleGroupWelcomeEmail, removeProparedWelcomeLinks } from "@/lib/role-group-welcome-email";
 
 const uuid = z.string().uuid();
 const roleGroup = z.string().trim().min(1).max(100).regex(/^[a-z0-9_]+$/);
@@ -43,7 +43,6 @@ export async function saveRoleGroupGoogleSettingsAction(formData: FormData) {
     welcome_email_enabled: formData.get("welcomeEmailEnabled") === "on",
     welcome_email_template_id: String(formData.get("welcomeEmailTemplateId") ?? "") || null,
     role_acceptance_email_template_id: roleAcceptanceTemplateId || null,
-    propared_role_group_link: z.string().trim().url().or(z.literal("")).parse(formData.get("proparedRoleGroupLink")),
     remove_from_google_group_on_unassign: formData.get("removeOnUnassign") === "on"
   }, { onConflict: "project_id,role_group" });
   if (error) redirect(route(projectId, error.message, true)); revalidatePath(route(projectId)); redirect(route(projectId, "Role-group Google settings saved."));
@@ -91,14 +90,14 @@ export async function sendRoleGroupWelcomeTestAction(formData: FormData) {
   const previewRole = z.string().trim().min(1).max(180).parse(formData.get("previewRole"));
   const [{ data: project }, { data: settings }] = await Promise.all([
     supabase.from("projects").select("title").eq("id", projectId).single(),
-    supabase.from("project_role_group_google_settings").select("active_google_group_email, propared_role_group_link, welcome_email_template_id").eq("project_id", projectId).eq("role_group", roleGroupSlug).single()
+    supabase.from("project_role_group_google_settings").select("active_google_group_email, welcome_email_template_id").eq("project_id", projectId).eq("role_group", roleGroupSlug).single()
   ]);
   if (!project || !settings?.welcome_email_template_id) redirect(route(projectId, "Select and save a welcome template before sending a test.", true));
   const { data: template, error: templateError } = await supabase.from("email_templates").select("subject_template, body_template").eq("id", settings.welcome_email_template_id).eq("active", true).single();
   if (templateError || !template) redirect(route(projectId, templateError?.message ?? "Welcome template not found.", true));
-  const variables = { person_name: previewName, project_title: String(project.title), role_name: previewRole, role_group: roleGroupSlug.replace(/_/g, " "), google_group_email: String(settings.active_google_group_email ?? ""), propared_rolegroup_link: String(settings.propared_role_group_link ?? ""), profile_access_url: `${SITE_URL.replace(/\/+$/,"")}/profile-access` };
+  const variables = { person_name: previewName, project_title: String(project.title), role_name: previewRole, role_group: roleGroupSlug.replace(/_/g, " "), google_group_email: String(settings.active_google_group_email ?? ""), profile_access_url: `${SITE_URL.replace(/\/+$/,"")}/profile-access` };
   const subject = `[TEST] ${renderTemplate(String(template.subject_template), variables)}`;
-  const templateSource = String(template.body_template);
+  const templateSource = removeProparedWelcomeLinks(String(template.body_template));
   const preview = formatRoleGroupWelcomeEmail({
     bodyHtml: renderTemplate(templateSource, variables, true),
     templateSource,

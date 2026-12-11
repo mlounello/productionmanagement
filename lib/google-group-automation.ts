@@ -8,7 +8,7 @@ import {
   AWAITING_GOOGLE_MEMBERSHIP_MESSAGE,
   shouldHoldAutomaticWelcome,
 } from "@/lib/google-group-welcome-policy";
-import { formatRoleGroupWelcomeEmail } from "@/lib/role-group-welcome-email";
+import { formatRoleGroupWelcomeEmail, removeProparedWelcomeLinks } from "@/lib/role-group-welcome-email";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 type Client = Awaited<ReturnType<typeof createSupabaseServerClient>>;
@@ -69,9 +69,9 @@ async function sendWelcome(supabase: Client, context: Context, settings: Record<
     const message = templateError?.message ?? "Welcome email template is unavailable."; await log(supabase, context, settings, "welcome_email_failed", "failed", actorUserId, message); return { status: "failed", warning: message };
   }
   const profileAccess = await createProfileAccessUrl({ id: context.personId, email: context.personEmail }, actorUserId);
-  const variables = { person_name: context.personName, project_title: context.projectTitle, role_name: context.roleName, role_group: context.roleGroup.replace(/_/g, " "), google_group_email: String(settings.active_google_group_email ?? ""), propared_rolegroup_link: String(settings.propared_role_group_link ?? ""), profile_access_url: profileAccess.url };
+  const variables = { person_name: context.personName, project_title: context.projectTitle, role_name: context.roleName, role_group: context.roleGroup.replace(/_/g, " "), google_group_email: String(settings.active_google_group_email ?? ""), profile_access_url: profileAccess.url };
   const subject = renderTemplate(String(template.subject_template), variables);
-  const templateSource = String(template.body_template);
+  const templateSource = removeProparedWelcomeLinks(String(template.body_template));
   const html = formatRoleGroupWelcomeEmail({
     bodyHtml: renderTemplate(templateSource, variables, true),
     templateSource,

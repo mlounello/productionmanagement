@@ -14,6 +14,21 @@ function title(value: string) {
   return value.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+export function removeProparedWelcomeLinks(html: string) {
+  if (!/propared(?:_rolegroup_link|\.com)/i.test(html)) return html;
+
+  const withoutLinks = html.replace(/<a\b([^>]*)>[\s\S]*?<\/a>/gi, (link, attributes: string) => {
+    const href = attributes.match(/\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i);
+    const url = (href?.[1] ?? href?.[2] ?? href?.[3] ?? "").trim();
+    return /\{\{\s*propared_rolegroup_link\s*\}\}/i.test(url) ||
+      /^(?:https?:\/\/|\/\/)?(?:[\w-]+\.)*propared\.com(?=[:/?#]|$)/i.test(url) ? "" : link;
+  });
+  return withoutLinks
+    .replace(/https?:\/\/(?:[\w-]+\.)*propared\.com(?=[:/?#\s"'<>]|$)[^\s"'<>]*/gi, "")
+    .replace(/\{\{\s*propared_rolegroup_link\s*\}\}/gi, "")
+    .replace(/<(p|li)\b[^>]*>\s*<\/\1>/gi, "");
+}
+
 function profileAccessBlock(url: string) {
   const safeUrl = escapeHtml(url);
   return `<div style="margin:30px 0 24px;padding:24px;background:#f1f7f4;border-left:4px solid #0b6b4f;border-radius:8px">
@@ -43,7 +58,7 @@ function styleBodyMarkup(bodyHtml: string) {
     .replace(/<blockquote>/gi, '<blockquote style="margin:24px 0;padding:18px 20px;background:#f1f7f4;border-left:4px solid #0b6b4f;color:#344a43">');
 
   styled = styled.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi, (_full, attributes: string, label: string) => {
-    const callToAction = /Open (?:Your Propared Production Book|My Production Profile|Production Book|Production Profile)/i.test(label.replace(/<[^>]+>/g, ""));
+    const callToAction = /Open (?:My Production Profile|Production Book|Production Profile)/i.test(label.replace(/<[^>]+>/g, ""));
     const linkStyle = callToAction
       ? "display:inline-block;background:#0b6b4f;color:#ffffff;padding:12px 18px;border-radius:6px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:700"
       : "color:#086348;text-decoration:underline;font-weight:600";
