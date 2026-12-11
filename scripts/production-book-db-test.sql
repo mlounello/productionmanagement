@@ -625,3 +625,62 @@ update app_production_management.casting_offers set status='accepted',
 reset role;
 select 1/(display_name='Alex Santos' and full_name<>'Another Private Signature')::int as casting_offer_confirms_only_the_shared_name
 from app_production_management.people where id='ffffffff-ffff-4fff-8fff-ffffffffffff';
+
+\ir ../supabase/migrations/202612110500_staff_entered_production_names.sql
+-- Reset one synthetic participant to exercise staff entry before self-confirmation.
+update app_production_management.people
+set display_first_name='',display_last_name='',display_name_confirmed_at=null
+where id='ffffffff-ffff-4fff-8fff-ffffffffffff';
+
+set role authenticated;
+set request.jwt.claim.sub='11111111-1111-4111-8111-111111111111';
+do $$ begin
+  perform app_production_management.staff_set_production_name(
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','ffffffff-ffff-4fff-8fff-ffffffffffff','Unauthorized','Change',null);
+  raise exception 'A non-manager was able to set the production name';
+exception when insufficient_privilege then null;
+end $$;
+reset role;
+
+set role authenticated;
+set request.jwt.claim.sub='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+do $$ begin
+  perform app_production_management.staff_set_production_name(
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb','Outside','Roster',null);
+  raise exception 'A manager could edit a person outside the accepted roster';
+exception when insufficient_privilege then null;
+end $$;
+select app_production_management.staff_set_production_name(
+  'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','ffffffff-ffff-4fff-8fff-ffffffffffff','Alex','Rivera',null);
+do $$ begin
+  perform app_production_management.staff_set_production_name(
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','ffffffff-ffff-4fff-8fff-ffffffffffff','Stale','Editor',null);
+  raise exception 'A stale editor overwrote a more recent name';
+exception when serialization_failure then null;
+end $$;
+reset role;
+select 1/(display_name='Alex Rivera' and display_name_staff_entered)::int as staff_name_is_available_immediately
+from app_production_management.people where id='ffffffff-ffff-4fff-8fff-ffffffffffff';
+select 1/(count(*)=1 and bool_and(changed_by='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'))::int as staff_editor_is_audited
+from app_production_management.audit_log where entity_id='ffffffff-ffff-4fff-8fff-ffffffffffff' and action='staff_set';
+
+insert into auth.users values ('11111111-1111-4111-8111-111111111111');
+update app_production_management.people set auth_user_id='11111111-1111-4111-8111-111111111111'
+where id='ffffffff-ffff-4fff-8fff-ffffffffffff';
+set role authenticated;
+set request.jwt.claim.sub='11111111-1111-4111-8111-111111111111';
+select app_production_management.confirm_my_production_name('ffffffff-ffff-4fff-8fff-ffffffffffff','Alex','Santos');
+reset role;
+select 1/(display_name='Alex Santos' and not display_name_staff_entered)::int as participant_can_replace_staff_name
+from app_production_management.people where id='ffffffff-ffff-4fff-8fff-ffffffffffff';
+
+set role authenticated;
+set request.jwt.claim.sub='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+do $$ begin
+  perform app_production_management.staff_set_production_name(
+    'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','ffffffff-ffff-4fff-8fff-ffffffffffff','Staff','Overwrite',
+    (select display_name_confirmed_at from app_production_management.people where id='ffffffff-ffff-4fff-8fff-ffffffffffff'));
+  raise exception 'Staff was able to overwrite a participant-confirmed name';
+exception when serialization_failure then null;
+end $$;
+reset role;

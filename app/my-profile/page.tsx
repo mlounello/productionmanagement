@@ -21,7 +21,7 @@ import {
 export const dynamic = "force-dynamic";
 
 type Profile = {
-  id: string; display_name: string; display_first_name: string; display_last_name: string; email: string; vendor_number: string; phone: string; pronouns: string;
+  id: string; display_name: string; display_first_name: string; display_last_name: string; display_name_staff_entered: boolean; email: string; vendor_number: string; phone: string; pronouns: string;
   publicity_bio: string; publicity_headshot_url: string; publicity_profile_version: number;
   performance_interests:string[];technical_interests:string[];vocal_range:string;instruments:string;special_skills:string;performance_experience:string;technical_experience:string;certifications_training:string;dance_styles:string[];dance_experience:string;
 };
@@ -44,7 +44,7 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
   const supabase = await createSupabaseServerClient();
   const { data: profile } = await supabase
     .from("people")
-    .select("id, display_name, display_first_name, display_last_name, email, vendor_number, phone, pronouns, publicity_bio, publicity_headshot_url, publicity_profile_version, performance_interests, technical_interests, vocal_range, instruments, special_skills, performance_experience, technical_experience, certifications_training, dance_styles, dance_experience")
+    .select("id, display_name, display_first_name, display_last_name, display_name_staff_entered, email, vendor_number, phone, pronouns, publicity_bio, publicity_headshot_url, publicity_profile_version, performance_interests, technical_interests, vocal_range, instruments, special_skills, performance_experience, technical_experience, certifications_training, dance_styles, dance_experience")
     .eq("auth_user_id", user.id)
     .maybeSingle();
 
@@ -100,7 +100,9 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
       </section> : null}
 
       <section className="panel workspace-section" id="production-name">
-        {typedProfile.display_name ? <p>Confirmed as <strong>{typedProfile.display_name}</strong></p>
+        {typedProfile.display_name ? typedProfile.display_name_staff_entered
+          ? <p>Production staff entered <strong>{typedProfile.display_name}</strong>. Review or change it below.</p>
+          : <p>Confirmed as <strong>{typedProfile.display_name}</strong></p>
           : <p>Confirm your production name to add it to the face sheet and rosters.</p>}
         <form action={confirmMyProductionNameAction} className="stacked-form">
           <input type="hidden" name="personId" value={typedProfile.id}/>

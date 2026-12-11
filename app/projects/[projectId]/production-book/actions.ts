@@ -6,6 +6,7 @@ import { z } from "zod";
 import QRCode from "qrcode";
 import { requireUser } from "@/lib/auth";
 import { DISABLE_OUTBOUND_EMAIL, SITE_URL } from "@/lib/config";
+import { parseConfirmedProductionName } from "@/lib/production-name-input";
 import { captureReportAttendance } from "@/lib/production-attendance";
 import { createProductionBookToken, hashProductionBookToken } from "@/lib/production-book";
 import { queueBookReminderEmails } from "@/lib/production-book-reminder-email";
@@ -47,6 +48,30 @@ export async function activateProductionBookAction(formData: FormData) {
   await supabase.from("audit_log").insert({ entity_type: "production_book", entity_id: projectId, action: "activated", changed_by: user.id });
   revalidatePath(`/projects/${projectId}`);
   redirect(bookPath(projectId, "Production Book activated with default audiences."));
+}
+
+export async function setStaffProductionNameAction(formData: FormData) {
+  await requireUser();
+  const projectId = uuid.parse(formData.get("projectId"));
+  const person = uuid.safeParse(formData.get("personId"));
+  const expectedVersion = z.string().datetime({ offset:true }).nullable().safeParse(formData.get("version") || null);
+  const name = parseConfirmedProductionName(formData);
+  const editorPath = (message: string, error = false) =>
+    `${bookSectionPath(projectId,"face-sheet",message,error)}#staff-production-names`;
+  if (!person.success || !expectedVersion.success || !name.success) {
+    redirect(editorPath(name.success ? "Reload the face sheet and choose a participant." : name.error.issues[0].message,true));
+  }
+  const supabase = await createSupabaseServerClient();
+  const {error} = await supabase.rpc("staff_set_production_name",{
+    target_project:projectId,target_person:person.data,first_given:name.data.first,last_given:name.data.last,
+    expected_version:expectedVersion.data,
+  });
+  if (error) {
+    const known = error.code==="42501" || error.code==="40001";
+    redirect(editorPath(known ? error.message : "The production name could not be saved.",true));
+  }
+  revalidatePath(`/projects/${projectId}/production-book/manage/face-sheet`);
+  redirect(editorPath("Production name saved. It now appears on the face sheet and rosters."));
 }
 
 export async function saveBookSettingsAction(formData: FormData) {

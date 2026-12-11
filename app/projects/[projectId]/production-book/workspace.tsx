@@ -11,6 +11,7 @@ import { ProductionBookResourceForm } from "@/components/production-book-resourc
 import { productionBookTemplateVersion } from "@/lib/production-book-template";
 import { bookSections, productionDateTime } from "@/lib/production-operations";
 import { bookGroupName, bookSectionLabels, resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
+import { ProductionDisplayNameFields } from "@/components/production-display-name-fields";
 import { ProductionBookDirectory } from "@/components/production-book-directory";
 import { attendanceStatusLabels, reportAttendanceSnapshot } from "@/lib/production-attendance";
 import { bookReportDefaults, productionReportFields, performanceTimingTotals, reportDepartments, reportFollowUps } from "@/lib/production-report-fields";
@@ -20,7 +21,7 @@ import { confirmedProductionName, productionRosterName } from "@/lib/production-
 import { productionBookAudiencePath } from "@/lib/production-book-address";
 import { DISABLE_OUTBOUND_EMAIL, SITE_URL } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookModulesAction, saveBookResourceTemplateAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
+import { activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookModulesAction, saveBookResourceTemplateAction, setStaffProductionNameAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
 
 export type BookWorkspaceQuery = {error?:string;success?:string;draft?:string;page?:string;group?:string;person?:string;department?:string};
 
@@ -112,7 +113,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     view==="resources" ? supabase.rpc("has_app_role",{allowed_roles:["admin","producer"]}) : null,
     view==="activity" && canManageBook ? supabase.from("production_book_activity").select("id,record_type,record_id,actor_id,action,status,occurred_at")
       .eq("project_id",projectId).order("occurred_at",{ascending:false}).order("id",{ascending:false}).limit(100) : null,
-    view==="face-sheet" && canManageBook ? supabase.from("role_assignments").select("person_id,role_id,people(display_name,email,publicity_headshot_url)")
+    view==="face-sheet" && canManageBook ? supabase.from("role_assignments").select("person_id,role_id,people(display_name,display_first_name,display_last_name,display_name_confirmed_at,display_name_staff_entered,email,publicity_headshot_url)")
       .eq("project_id",projectId).eq("status","accepted") : null,
     view==="access" && canManageBook && acceptedIds.has(query.person ?? "") && audienceRows.length
       ? supabase.from("production_book_audience_people").select("audience_id").in("audience_id",audienceRows.map(audience=>audience.id)).eq("person_id",query.person!)
@@ -158,13 +159,26 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     {section:"call-sheets", items:(bookSheets ?? []).filter(item=>item.status==="published" && canPreviewItem(item)).map(item=>({name:item.title,audiences:item.audience_ids}))},
   ];
   const faceRows = new Map<string, FaceSheetEntry>();
-  const unconfirmedFaceRows = new Set<string>();
+  const nameEditors = new Map<string, {
+    id:string;name:string;first:string;last:string;version:string|null;email:string;assignments:Set<string>;
+  }>();
   for (const assignment of staffRoster?.data ?? []) {
     const role = (roles ?? []).find(item=>item.id===assignment.role_id);
-    const person = assignment.people as unknown as {display_name:string;email:string;publicity_headshot_url:string} | null;
+    const person = assignment.people as unknown as {
+      display_name:string; display_first_name:string; display_last_name:string; display_name_confirmed_at:string|null;
+      display_name_staff_entered:boolean; email:string; publicity_headshot_url:string;
+    } | null;
     if (!role || !person) continue;
     const name = confirmedProductionName(person);
-    if (!name) { unconfirmedFaceRows.add(assignment.person_id); continue; }
+    if (!name || person.display_name_staff_entered) {
+      const editor = nameEditors.get(assignment.person_id) ?? {
+        id:assignment.person_id,name,first:person.display_first_name,last:person.display_last_name,
+        version:person.display_name_confirmed_at,email:person.email,assignments:new Set<string>(),
+      };
+      editor.assignments.add(`${bookGroupName(role.role_group)} · ${role.name}`);
+      nameEditors.set(assignment.person_id,editor);
+    }
+    if (!name) continue;
     const key = `${role.role_group}:${assignment.person_id}`;
     const row: FaceSheetEntry = faceRows.get(key) ?? {
       id:assignment.person_id, group:role.role_group, name,
@@ -173,6 +187,25 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     if (role.name && !row.roles.includes(role.name)) row.roles.push(role.name);
     faceRows.set(key,row);
   }
+  const editableNames = [...nameEditors.values()].sort((a,b) =>
+    [...a.assignments][0].localeCompare([...b.assignments][0]) || (a.name || a.email || a.id).localeCompare(b.name || b.email || b.id)
+  );
+  const pendingNames = editableNames.filter(person=>!person.name);
+  const staffEnteredNames = editableNames.filter(person=>person.name);
+  const renderNameEditor = (person: (typeof editableNames)[number]) => <details key={person.id} className="assignment-card">
+    <summary>
+      <strong>{person.name || person.email || `Participant · ${person.id.slice(-6)}`}</strong>
+      <span>{[...person.assignments].join(" / ")}{person.name && person.email ? ` · ${person.email}` : ""}</span>
+      <span>{person.name ? "Edit staff-entered name" : "Set production name"}</span>
+    </summary>
+    <form action={setStaffProductionNameAction} className="stacked-form">
+      <input type="hidden" name="projectId" value={projectId}/>
+      <input type="hidden" name="personId" value={person.id}/>
+      <input type="hidden" name="version" value={person.version ?? ""}/>
+      <ProductionDisplayNameFields initialFirst={person.first} initialLast={person.last} staffEntry/>
+      <button>Save production name</button>
+    </form>
+  </details>;
   const pageLinks = [
     {id:"home",label:"Overview",href:base,description:"Open the production workspace",enabled:true},
     {id:"calls",label:"Calls & sheets",href:`${base}/manage/calls`,description:"Assign report times and publish daily call sheets",enabled:true},
@@ -385,9 +418,18 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
         </section>}
         {view==="face-sheet" && canManageBook && <section className="panel">
           <h2>Company by production group</h2>
-          <p className="muted">The face sheet updates when participants accept their roles and confirm their production names.</p>
-          {unconfirmedFaceRows.size>0 && <p>{unconfirmedFaceRows.size} accepted {unconfirmedFaceRows.size===1 ? "participant is" : "participants are"} waiting to confirm a name in My Profile.</p>}
-          {staffRoster?.error ? <p role="alert">The face sheet could not be loaded.</p> : faceRows.size>0 ? <ProductionBookDirectory entries={[...faceRows.values()]}/> : <p>No confirmed production names yet.</p>}
+          {staffRoster?.error ? <p role="alert">The face sheet could not be loaded.</p>
+            : faceRows.size>0 ? <ProductionBookDirectory entries={[...faceRows.values()]}/> : <p>No production names have been set yet.</p>}
+        </section>}
+        {view==="face-sheet" && canManageBook && !staffRoster?.error && <section className="panel" id="staff-production-names">
+          <h2>Set production names</h2>
+          <p>Saved names appear immediately on face sheets and rosters across productions. Participants can review or change their name in My Profile.</p>
+          <h3>Names pending ({pendingNames.length})</h3>
+          {pendingNames.length ? pendingNames.map(renderNameEditor) : <p>Everyone with an accepted assignment has a production name.</p>}
+          {staffEnteredNames.length>0 && <details>
+            <summary>Entered by staff ({staffEnteredNames.length})</summary>
+            {staffEnteredNames.map(renderNameEditor)}
+          </details>}
         </section>}
         {view==="settings" && canManageBook && <section className="panel"><h2>Participant modules</h2>
           <p>Choose which sections are available for this production. Audience permissions still apply, and empty sections stay out of the participant menu.</p>
