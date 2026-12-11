@@ -43,11 +43,13 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
   if (!project) notFound();
   const timeFormatter = new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:project.production_timezone});
   const fmt = (value: string | null) => value ? timeFormatter.format(new Date(value)) : "TBD";
+  const sheetQuery = supabase.from("production_call_sheets").select("id,title,sheet_date,revision,status,notes,updated_at,audience_ids,resource_ids,announcement_ids")
+    .eq("project_id",projectId).order("sheet_date",{ascending:false});
   const [{ data: canManageReports }, { data: canPublish }, { data: canExport }, { data: bookSheets }, { data: acknowledgments }, {data: canManageAcknowledgments}, {data: remindersEnabled}, {data: canManageBook}] = await Promise.all([
     supabase.rpc("has_production_book_permission", { target_project_id: projectId, requested: "manage_reports" }),
     supabase.rpc("has_production_book_permission", { target_project_id: projectId, requested: "publish" }),
     supabase.rpc("has_production_book_permission", { target_project_id: projectId, requested: "export_restricted" }),
-    supabase.from("production_call_sheets").select("id,title,sheet_date,revision,status,notes,updated_at,audience_ids,resource_ids,announcement_ids").eq("project_id",projectId).order("sheet_date",{ascending:false}).limit(30),
+    view === "access" ? sheetQuery : sheetQuery.limit(30),
     supabase.from("production_acknowledgment_requests").select("id,person_id,subject_title:subject_type,subject_id,subject_revision,due_at,acknowledged_at").eq("project_id",projectId).order("acknowledged_at",{ascending:false,nullsFirst:true}).order("created_at",{ascending:false}).limit(80),
     supabase.rpc("has_production_book_permission", { target_project_id: projectId, requested: "manage_acknowledgments" }),
     supabase.rpc("book_acknowledgment_reminders_enabled", { target_project: projectId }),

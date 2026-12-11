@@ -539,3 +539,10 @@ from app_production_management.book_pending_participant_actions('fixture-person-
 select 1/(not app_production_management.acknowledge_book_item_from_link('fixture-person-book',:'summary_request'))::int
   as disabled_module_cannot_be_acknowledged_from_book;
 reset role;
+
+\ir ../supabase/migrations/202612110210_book_calendar_read_columns.sql
+set role service_role;
+select 1/(count(*)>0)::int as service_can_read_calendar_fields_used_in_book
+from (select id,project_id,title,starts_at,ends_at,location,status,updated_at
+      from app_production_management.calendar_items) calendar;
+reset role;
