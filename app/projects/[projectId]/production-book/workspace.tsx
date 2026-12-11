@@ -74,7 +74,10 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
   const detailsByEvent = new Map((details??[]).map(row=>[row.calendar_item_id,row]));
   const callsByEvent = new Map<string, typeof calls>();
   for(const call of calls??[]) callsByEvent.set(call.calendar_item_id,[...(callsByEvent.get(call.calendar_item_id)??[]),call]);
-  const people = Array.from(new Map((assignments??[]).flatMap(a=>{const p=a.people as unknown as {id:string;full_name:string}|null;return p?[[p.id,p] as const]:[]})).values()).sort((a,b)=>a.full_name.localeCompare(b.full_name));
+  const people = [...new Map((assignments ?? []).flatMap(assignment => {
+    const person = assignment.people as unknown as {id:string;display_name:string}|null;
+    return person ? [[person.id,{id:person.id,full_name:productionRosterName(person,person.id)}] as const] : [];
+  })).values()].sort((a,b)=>a.full_name.localeCompare(b.full_name));
   const acceptedIds = new Set((assignments ?? []).filter(assignment=>assignment.status==="accepted").map(assignment=>assignment.person_id));
   const acceptedPeople = people.filter(person=>acceptedIds.has(person.id));
   const reportOwners = [...new Map([
