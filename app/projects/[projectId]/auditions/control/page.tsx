@@ -1,3 +1,4 @@
+import { confirmedProductionName } from "@/lib/production-display-name";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AuditionRoomControl } from "@/components/audition-room-control";
@@ -20,27 +21,27 @@ type BookedSlot={id:string;session_id:string;starts_at:string;audition_sessions:
 type ApplicantRow={
   id:string;person_id:string;applicant_email:string;audition_status:string;callback_status:string;callback_attendance:string;room_recommendation:string;
   answers?: {full_name?:unknown;preferred_name?:unknown};
-  people:{full_name:string;preferred_name:string;email:string}|null;
+  people:{display_name:string;full_name:string;preferred_name:string;email:string}|null;
   audition_submission_slots:Array<{audition_slots:BookedSlot|null}>;
   callback:{status:string;audition_slots:BookedSlot|null}|null;
 };
 
 const toSlot=(slot:BookedSlot):AuditionRosterSlot=>({id:slot.id,groupId:slot.session_id,startsAt:slot.starts_at,title:slot.audition_sessions?.title??"Audition"});
-const applicantName=(row:ApplicantRow)=>[row.people?.preferred_name, row.people?.full_name, row.answers?.full_name, row.answers?.preferred_name, row.applicant_email]
+const applicantName=(row:ApplicantRow)=>[confirmedProductionName(row.people),row.people?.preferred_name, row.people?.full_name, row.answers?.full_name, row.answers?.preferred_name, row.applicant_email]
   .find((value): value is string=>typeof value==="string"&&Boolean(value.trim()))?.trim()??"Applicant";
 
 async function DirectorRound({projectId,round,userId,selectedApplicant,selectedSlot}:{projectId:string;round:"auditions"|"callbacks";userId:string;selectedApplicant?:string;selectedSlot?:string}){
   const supabase=await createSupabaseServerClient();
   const [{data:roles,error:roleError},{data:members},{data:permissions,error:permissionError}]=await Promise.all([
     supabase.from("project_roles").select("id,name").eq("project_id",projectId).eq("role_group","cast").order("name"),
-    supabase.from("project_memberships").select("user_id,people(full_name,preferred_name)").eq("project_id",projectId),
+    supabase.from("project_memberships").select("user_id,people(display_name,full_name,preferred_name)").eq("project_id",projectId),
     supabase.from("audition_reviewer_permissions").select("user_id,reviewer_role,active").eq("project_id",projectId),
   ]);
   const roster:ApplicantRow[]=[];
   let failed=Boolean(roleError||permissionError);
   for(let from=0;!failed;from+=500){
     const {data,error}=await supabase.from("audition_submissions")
-      .select("id,person_id,applicant_email,audition_status,callback_status,callback_attendance,room_recommendation,answers,people(full_name,preferred_name,email),audition_submission_slots(audition_slots(id,session_id,starts_at,audition_sessions(title,session_type))),callback:callback_invitations!callback_invitations_submission_id_fkey(status,audition_slots(id,session_id,starts_at,audition_sessions(title,session_type)))")
+      .select("id,person_id,applicant_email,audition_status,callback_status,callback_attendance,room_recommendation,answers,people(display_name,full_name,preferred_name,email),audition_submission_slots(audition_slots(id,session_id,starts_at,audition_sessions(title,session_type))),callback:callback_invitations!callback_invitations_submission_id_fkey(status,audition_slots(id,session_id,starts_at,audition_sessions(title,session_type)))")
       .eq("project_id",projectId).is("cancelled_at",null).neq("status","cancelled").order("id").range(from,from+499);
     if(error){failed=true;break;}
     roster.push(...(data??[]) as unknown as ApplicantRow[]);
@@ -83,7 +84,7 @@ async function InvitationStep({projectId}:{projectId:string}){
   const supabase=await createSupabaseServerClient();
   const rows:Pick<ApplicantRow,"person_id"|"people"|"applicant_email"|"room_recommendation"|"callback_status"|"answers">[]=[];
   for(let from=0; ;from+=500){
-    const {data,error}=await supabase.from("audition_submissions").select("person_id,applicant_email,room_recommendation,callback_status,answers,people(full_name,preferred_name)")
+    const {data,error}=await supabase.from("audition_submissions").select("person_id,applicant_email,room_recommendation,callback_status,answers,people(display_name,full_name,preferred_name)")
       .eq("project_id",projectId).is("cancelled_at",null).neq("status","cancelled").order("id").range(from,from+499);
     if(error)return <p className="setup-warning" role="alert">The invitation roster could not be loaded.</p>;
     rows.push(...(data??[]) as unknown as typeof rows);

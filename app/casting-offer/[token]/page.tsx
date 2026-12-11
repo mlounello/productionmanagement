@@ -15,11 +15,12 @@ export default async function CastingOfferPage({ params }: { params: Promise<{ t
   const { token } = await params;
   if (!z.string().uuid().safeParse(token).success) notFound();
   const admin = createSupabaseAdminClient();
-  const { data: offer, error } = await admin.from("casting_offers").select("project_id,snapshot,status,expires_at,released_at,answers,responded_at").eq("public_token", token).maybeSingle();
+  const { data: offer, error } = await admin.from("casting_offers").select("project_id,snapshot,status,expires_at,released_at,answers,responded_at,casting_drafts(people(display_first_name,display_last_name))").eq("public_token", token).maybeSingle();
   if (error) return <div className="page public-form-page"><section className="panel"><h1>Offer temporarily unavailable</h1><p>Please try again later or contact production management.</p></section></div>;
   if (!offer) notFound();
   if (offer.status === "superseded") return <div className="page public-form-page"><section className="panel"><h1>This offer has been updated</h1><p>Please use the latest offer link from production management. Your previous response remains on file.</p></section></div>;
   const snapshot = offer.snapshot as OfferSnapshot;
+  const person = (offer.casting_drafts as unknown as {people:{display_first_name:string;display_last_name:string}|null}|null)?.people;
   const terminal = ["accepted", "declined"].includes(offer.status);
   const acceptingResponses = !terminal && await acceptsProjectOperations(offer.project_id);
   const expired = new Date(offer.expires_at).getTime() <= Date.now();
@@ -28,6 +29,6 @@ export default async function CastingOfferPage({ params }: { params: Promise<{ t
     {offer.status === "discussion" ? <p className="setup-success">Your discussion request is recorded. After speaking with production management, return here to accept or decline.</p> : null}
     <CastingOfferDocument snapshot={snapshot}/>
     {terminal ? <section className="panel"><h2>Response receipt</h2><p>Recorded name: {String(offer.answers?.typed_name ?? "")}</p><p>Anticipated credits: {String(offer.answers?.credit_choice || "Not selected")}</p><ConflictResponseSummary windows={snapshot.conflict_windows??[]} answers={(offer.answers?.conflict_windows??[]) as never[]} oneOff={(offer.answers?.one_off_conflicts??[]) as never[]} generalNotes={String(offer.answers?.conflicts??"")} sections={snapshot.sections}/><p>Recorded at: {offer.responded_at ? new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short", timeZone: "America/New_York" }).format(new Date(offer.responded_at)) : ""} Eastern time.</p></section> : null}
-    {!terminal && !acceptingResponses ? <p className="setup-warning">{productionNotTakingResponses}</p> : !terminal && expired ? <p className="setup-warning">This offer has expired. Contact production management for an updated offer.</p> : !terminal ? <><p className="muted">Please respond by {new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short", timeZone: "America/New_York" }).format(new Date(offer.expires_at))} Eastern time.</p><CastingOfferResponse token={token} snapshot={snapshot}/></> : null}
+    {!terminal && !acceptingResponses ? <p className="setup-warning">{productionNotTakingResponses}</p> : !terminal && expired ? <p className="setup-warning">This offer has expired. Contact production management for an updated offer.</p> : !terminal ? <><p className="muted">Please respond by {new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeStyle: "short", timeZone: "America/New_York" }).format(new Date(offer.expires_at))} Eastern time.</p><CastingOfferResponse token={token} snapshot={snapshot} initialFirst={person?.display_first_name} initialLast={person?.display_last_name}/></> : null}
   </div>;
 }

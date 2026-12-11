@@ -562,3 +562,66 @@ from app_production_management.projects where slug='country-wife-duplicate-test'
 update app_production_management.projects set title='New title' where slug='country-wife-book-test';
 select 1/(production_book_slug='the-country-wife')::int as book_address_survives_title_changes
 from app_production_management.projects where slug='country-wife-book-test';
+
+-- Only the fields read by the confirmation triggers are needed for these agreement fixtures.
+create table app_production_management.role_acceptance_requests (
+  id uuid primary key, person_id uuid, status text, answers jsonb
+);
+create table app_production_management.casting_drafts (
+  id uuid primary key, project_id uuid, person_id uuid
+);
+alter table app_production_management.casting_offers add column draft_id uuid, add column answers jsonb;
+grant select,update on app_production_management.role_acceptance_requests, app_production_management.casting_offers to service_role;
+grant select,update on app_production_management.role_acceptance_requests to authenticated;
+
+\ir ../supabase/migrations/202612110400_confirm_production_display_names.sql
+\ir ../supabase/migrations/202612110410_use_confirmed_names_in_book_rosters.sql
+
+select 1/(count(*)=0)::int as legacy_records_remain_unconfirmed
+from app_production_management.people where display_name<>'';
+
+insert into app_production_management.role_acceptance_requests values
+('aaeeeeee-aaaa-4aaa-8aaa-aaaaaaaaaaaa','cccccccc-cccc-4ccc-8ccc-cccccccccccc','sent','{}');
+set role authenticated;
+do $$ begin
+  update app_production_management.role_acceptance_requests set status='accepted',
+    answers='{"confirmed_display_name":{"first":"Staff impersonation","last":""}}'
+    where id='aaeeeeee-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  raise exception 'Staff was able to confirm someone else’s production name';
+exception when insufficient_privilege then null;
+end $$;
+reset role;
+
+set role service_role;
+update app_production_management.role_acceptance_requests set status='accepted',
+  answers='{"typed_name":"Private Agreement Signature","confirmed_display_name":{"first":"Jenn","last":"Rivera"}}'
+  where id='aaeeeeee-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+reset role;
+select 1/(display_name='Jenn Rivera' and full_name<>'Private Agreement Signature')::int as agreement_signature_not_copied_to_profile
+from app_production_management.people where id='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+
+update app_production_management.people set auth_user_id='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' where id='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+set role authenticated;
+set request.jwt.claim.sub='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+select app_production_management.confirm_my_production_name('cccccccc-cccc-4ccc-8ccc-cccccccccccc','Jenn','');
+do $$ begin
+  perform app_production_management.confirm_my_production_name('ffffffff-ffff-4fff-8fff-ffffffffffff','Different','Participant');
+  raise exception 'A participant could change another profile';
+exception when insufficient_privilege then null;
+end $$;
+select 1/(count(*)=1)::int as confirmed_name_shown_on_call_roster
+from jsonb_array_elements(app_production_management.book_schedule_call_review('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',:'review_event')->'roster') row
+where row->>'person_id'='cccccccc-cccc-4ccc-8ccc-cccccccccccc' and row->>'full_name'='Jenn';
+reset role;
+
+insert into app_production_management.casting_drafts values
+('bbaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','ffffffff-ffff-4fff-8fff-ffffffffffff');
+insert into app_production_management.casting_offers(id,project_id,status,draft_id,answers) values
+('aacccccc-aaaa-4aaa-8aaa-aaaaaaaaaaaa','aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','sent','bbaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa','{}');
+set role service_role;
+update app_production_management.casting_offers set status='accepted',
+  answers='{"typed_name":"Another Private Signature","confirmed_display_name":{"first":"Alex","last":"Santos"}}'
+  where id='aacccccc-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+reset role;
+select 1/(display_name='Alex Santos' and full_name<>'Another Private Signature')::int as casting_offer_confirms_only_the_shared_name
+from app_production_management.people where id='ffffffff-ffff-4fff-8fff-ffffffffffff';

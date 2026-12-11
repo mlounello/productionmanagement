@@ -1,3 +1,4 @@
+import { confirmedProductionName } from "@/lib/production-display-name";
 import { DISABLE_OUTBOUND_EMAIL, ENABLE_GOOGLE_GROUP_MEMBERSHIP_CHECK, SITE_URL } from "@/lib/config";
 import { checkGoogleGroupMembership } from "@/lib/google-group-membership";
 import { renderTemplate, sendHtmlEmail } from "@/lib/outbound-email";
@@ -22,12 +23,12 @@ type Context = {
 };
 
 async function assignmentContext(supabase: Client, projectId: string, assignmentId: string): Promise<Context> {
-  const { data, error } = await supabase.from("role_assignments").select("id, project_id, person_id, status, google_automation_skipped, google_automation_skip_reason, welcome_email_status, onboarding_checklist, project_roles(name, role_group), people(full_name, preferred_name, email), projects(title, production_book_enabled, production_book_year, production_book_slug)").eq("id", assignmentId).eq("project_id", projectId).single();
+  const { data, error } = await supabase.from("role_assignments").select("id, project_id, person_id, status, google_automation_skipped, google_automation_skip_reason, welcome_email_status, onboarding_checklist, project_roles(name, role_group), people(display_name, email), projects(title, production_book_enabled, production_book_year, production_book_slug)").eq("id", assignmentId).eq("project_id", projectId).single();
   if (error || !data) throw new Error(error?.message ?? "Assignment not found.");
-  const person = data.people as unknown as { full_name: string; preferred_name: string; email: string } | null;
+  const person = data.people as unknown as { display_name: string; email: string } | null;
   const role = data.project_roles as unknown as { name: string; role_group: string } | null;
   const project = data.projects as unknown as { title: string; production_book_enabled: boolean; production_book_year:number; production_book_slug:string } | null;
-  return { assignmentId, projectId, personId: String(data.person_id), personName: person?.preferred_name || person?.full_name || "Production team member", personEmail: person?.email?.trim().toLowerCase() || "", projectTitle: project?.title || "Production", roleName: role?.name || "Role", roleGroup: role?.role_group || "", automationSkipped: Boolean(data.google_automation_skipped), automationSkipReason: String(data.google_automation_skip_reason ?? ""), accepted: data.status === "accepted", bookEnabled: Boolean(project?.production_book_enabled), bookYear:String(project?.production_book_year ?? ""), bookSlug:project?.production_book_slug ?? "", welcomeStatus: String(data.welcome_email_status ?? "not_attempted"), onboardingChecklist: (data.onboarding_checklist ?? {}) as Record<string, unknown> };
+  return { assignmentId, projectId, personId: String(data.person_id), personName: confirmedProductionName(person) || "Production team member", personEmail: person?.email?.trim().toLowerCase() || "", projectTitle: project?.title || "Production", roleName: role?.name || "Role", roleGroup: role?.role_group || "", automationSkipped: Boolean(data.google_automation_skipped), automationSkipReason: String(data.google_automation_skip_reason ?? ""), accepted: data.status === "accepted", bookEnabled: Boolean(project?.production_book_enabled), bookYear:String(project?.production_book_year ?? ""), bookSlug:project?.production_book_slug ?? "", welcomeStatus: String(data.welcome_email_status ?? "not_attempted"), onboardingChecklist: (data.onboarding_checklist ?? {}) as Record<string, unknown> };
 }
 
 async function updateOnboardingOutcome(

@@ -76,3 +76,14 @@ test("group entry requires an accepted role and a matching active audience", () 
   assert.equal(canOpenBookAudience({...cast,slug:"general"},crew,false),true);
   assert.equal(canOpenBookAudience({...cast,departments:["Sound"]},crew,false),true);
 });
+
+// @ts-expect-error Node's built-in TypeScript loader requires the extension.
+import { confirmedProductionName, formatProductionDisplayName, productionRosterName } from "../lib/production-display-name.ts";
+
+test("production names preserve the chosen surname and support a single name", () => {
+  assert.equal(formatProductionDisplayName(" Jenn "," Rivera "), "Jenn Rivera");
+  assert.equal(formatProductionDisplayName("Sasha",""),"Sasha");
+  const legacy = {display_name:"",full_name:"Legacy name",preferred_name:"Legacy"};
+  assert.equal(confirmedProductionName(legacy),"");
+  assert.equal(productionRosterName(legacy,"abc123456"),"Name pending · 123456");
+});

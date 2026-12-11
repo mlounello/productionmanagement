@@ -27,7 +27,7 @@ export function ProductionBookDirectory({ entries }: { entries: FaceSheetEntry[]
         <h3>{bookGroupName(value)}</h3>
         <div className="book-face-scroll">
           <table className="book-face-table" aria-label={`${bookGroupName(value)} face sheet`}>
-            <thead><tr><th scope="col">Headshot</th><th scope="col">Preferred name</th><th scope="col">Role</th><th scope="col">Email</th></tr></thead>
+            <thead><tr><th scope="col">Headshot</th><th scope="col">Production name</th><th scope="col">Role</th><th scope="col">Email</th></tr></thead>
             <tbody>{people.map(person => <tr key={person.id}>
               <td>{person.headshot ? <Image unoptimized src={person.headshot} alt="" width={64} height={64}/>
                 : <span className="book-face-placeholder" aria-label="No headshot">{person.name.slice(0,1)}</span>}</td>

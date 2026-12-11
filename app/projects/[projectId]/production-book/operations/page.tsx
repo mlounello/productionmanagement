@@ -1,3 +1,4 @@
+import { productionRosterName } from "@/lib/production-display-name";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
@@ -213,7 +214,7 @@ export default async function OperationsPage({ params, searchParams }: {
     tab === "meetings" ? db.from("production_meeting_actions").select("*").eq("project_id",projectId).order("created_at",{ascending:false}).limit(250) : null,
     db.from("calendar_items").select("id,title,starts_at,ends_at,location").eq("project_id",projectId).not("starts_at","is",null).order("starts_at"),
     tab === "schedule" || tab === "notices" ? db.from("production_schedule_details").select("*").eq("project_id",projectId) : null,
-    (tab === "meetings" || (tab === "settings" && canAudience.data)) ? db.from("role_assignments").select("people(id,full_name)").eq("project_id",projectId).eq("status","accepted") : null,
+    (tab === "meetings" || (tab === "settings" && canAudience.data)) ? db.from("role_assignments").select("people(id,display_name)").eq("project_id",projectId).eq("status","accepted") : null,
   ]);
   const audiences = (audienceResult.data ?? []) as Audience[];
   const memberships = tab === "settings" && canAudience.data && audiences.length
@@ -221,8 +222,8 @@ export default async function OperationsPage({ params, searchParams }: {
     : null;
   const meetings = (meetingResult?.data ?? []) as Meeting[];
   const people = [...new Map((peopleResult?.data ?? []).flatMap(row => {
-    const person = row.people as unknown as Person | null;
-    return person ? [[person.id,person] as const] : [];
+    const person = row.people as unknown as {id:string;display_name:string} | null;
+    return person ? [[person.id,{id:person.id,full_name:productionRosterName(person,person.id)}] as const] : [];
   })).values()].sort((a,b) => a.full_name.localeCompare(b.full_name));
   const zone = project.production_timezone;
   const events = eventResult.data ?? [];

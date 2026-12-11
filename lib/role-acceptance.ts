@@ -1,3 +1,4 @@
+import { confirmedProductionName } from "@/lib/production-display-name";
 import { SITE_URL } from "@/lib/config";
 import { activeEmailTemplate } from "@/lib/email-template-catalog";
 import { syncAssignmentGoogleAutomation } from "@/lib/google-group-automation";
@@ -5,16 +6,15 @@ import { removeProparedWelcomeLinks } from "@/lib/role-group-welcome-email";
 import { renderTemplate,sendHtmlEmail } from "@/lib/outbound-email";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { syncAssignmentToPlaybillAsSystem } from "@/lib/playbill-sync";
-import { firstAndLastName } from "@/lib/person-display-name";
 import { assignmentConfirmationExempt, assignmentUsesStudentAcceptance } from "@/lib/assignment-lifecycle";
 import { acceptsProjectOperations } from "@/lib/project-lifecycle-server";
 
 export async function ensureRoleAcceptanceRequest(projectId:string, assignmentId:string, actorUserId:string|null, send=true, respectAutoSend=false){
   if (!await acceptsProjectOperations(projectId)) return {status:"paused",warnings:["Role acceptance is paused for this production."]};
   const admin=createSupabaseAdminClient();
-  const {data:assignment,error}=await admin.from("role_assignments").select("id,person_id,status,is_guest_artist,people(full_name,preferred_name,email,person_type,is_siena_employee),project_roles(name,role_group,public_description),projects(title)").eq("id",assignmentId).eq("project_id",projectId).maybeSingle();
+  const {data:assignment,error}=await admin.from("role_assignments").select("id,person_id,status,is_guest_artist,people(display_name,email,person_type,is_siena_employee),project_roles(name,role_group,public_description),projects(title)").eq("id",assignmentId).eq("project_id",projectId).maybeSingle();
   if(error||!assignment) throw new Error(error?.message??"Assignment not found.");
-  const person=assignment.people as unknown as {full_name:string;preferred_name:string;email:string;person_type:string;is_siena_employee:boolean}|null; const role=assignment.project_roles as unknown as {name:string;role_group:string;public_description:string}|null; const project=assignment.projects as unknown as {title:string}|null;
+  const person=assignment.people as unknown as {display_name:string;email:string;person_type:string;is_siena_employee:boolean}|null; const role=assignment.project_roles as unknown as {name:string;role_group:string;public_description:string}|null; const project=assignment.projects as unknown as {title:string}|null;
   if(assignmentConfirmationExempt({isGuestArtist:Boolean(assignment.is_guest_artist),isSienaEmployee:Boolean(person?.is_siena_employee)})){
     await admin.from("role_assignments").update({
       status: person?.is_siena_employee ? "accepted" : assignment.status,
@@ -66,7 +66,7 @@ export async function ensureRoleAcceptanceRequest(projectId:string, assignmentId
   const renewedExpiry=new Date(Date.now()+days*24*60*60*1000).toISOString();
   await admin.from("role_acceptance_requests").update({expires_at:renewedExpiry}).eq("id",request.id);
   const url=`${SITE_URL.replace(/\/+$/,"")}/role-acceptance/${request.public_token}`;
-  const attendancePolicy=type==="cast"?"Attendance policy: Three unexcused absences may result in removal from the production. Each unexcused late arrival counts as one unexcused absence.":"Please review every required crew commitment and attendance expectation in your agreement.";const variables={person_name:person.preferred_name||person.full_name,project_title:project?.title??"Siena Theatre",role_name:role?.name??"a production participant",agreement_type:type,attendance_policy:attendancePolicy,role_acceptance_url:url,expires_in:`${days} day${days===1?"":"s"}`};const mailTemplate=await activeEmailTemplate("role_acceptance",projectId,role?.role_group??null);const subject=mailTemplate?renderTemplate(mailTemplate.subject_template,variables):`Role acceptance required: ${variables.project_title}`;const html=mailTemplate?renderTemplate(removeProparedWelcomeLinks(mailTemplate.body_template),variables,true):`<h1>${variables.project_title}</h1><p>Hello ${variables.person_name},</p><p>You have been selected as <strong>${variables.role_name}</strong>. Please complete the required ${type} agreement.</p><p><strong>${attendancePolicy}</strong></p><p><a href="${url}">Review and Accept My Role</a></p>`;
+  const attendancePolicy=type==="cast"?"Attendance policy: Three unexcused absences may result in removal from the production. Each unexcused late arrival counts as one unexcused absence.":"Please review every required crew commitment and attendance expectation in your agreement.";const variables={person_name:confirmedProductionName(person) || "Production team member",project_title:project?.title??"Siena Theatre",role_name:role?.name??"a production participant",agreement_type:type,attendance_policy:attendancePolicy,role_acceptance_url:url,expires_in:`${days} day${days===1?"":"s"}`};const mailTemplate=await activeEmailTemplate("role_acceptance",projectId,role?.role_group??null);const subject=mailTemplate?renderTemplate(mailTemplate.subject_template,variables):`Role acceptance required: ${variables.project_title}`;const html=mailTemplate?renderTemplate(removeProparedWelcomeLinks(mailTemplate.body_template),variables,true):`<h1>${variables.project_title}</h1><p>Hello ${variables.person_name},</p><p>You have been selected as <strong>${variables.role_name}</strong>. Please complete the required ${type} agreement.</p><p><strong>${attendancePolicy}</strong></p><p><a href="${url}">Review and Accept My Role</a></p>`;
   try{await sendHtmlEmail({to:person.email,subject,html},{projectId});await admin.from("role_acceptance_requests").update({status:"sent",sent_at:new Date().toISOString()}).eq("id",request.id);await admin.from("role_assignments").update({confirmation_status:"sent"}).eq("id",assignmentId);return {status:"sent",warnings:[] as string[]};}catch(e){return {status:"draft",warnings:[e instanceof Error?e.message:"Acceptance email failed."]};}
 }
 
@@ -83,8 +83,8 @@ export async function completeAcceptedOnboarding(requestId:string){
   if (!await acceptsProjectOperations(String(req.project_id))) throw new Error("Onboarding is paused for this production.");
   const activation=await admin.from("role_assignments").update({status:"accepted",confirmation_status:"accepted",onboarding_status:"onboarding",onboarding_checklist:{agreement_confirmed:true,google_group_checked:false,welcome_sent:false,publicity_prepared:false}}).eq("id",req.role_assignment_id).eq("project_id",req.project_id).eq("person_id",req.person_id).select("id").maybeSingle();
   if(activation.error || !activation.data)throw new Error(activation.error?.message ?? "The accepted assignment could not be updated.");
-  const {data:person}=await admin.from("people").select("full_name,first_name,last_name,preferred_name,publicity_bio,publicity_headshot_url,publicity_profile_version").eq("id",req.person_id).maybeSingle();
-  const credited=firstAndLastName(person??{});
+  const {data:person}=await admin.from("people").select("display_name,publicity_bio,publicity_headshot_url,publicity_profile_version").eq("id",req.person_id).maybeSingle();
+  const credited=confirmedProductionName(person);
   const pub=await admin.from("project_publicity_submissions").upsert({project_id:req.project_id,person_id:req.person_id,credited_name:credited,bio:person?.publicity_bio??"",headshot_url:person?.publicity_headshot_url??"",source_profile_version:Number(person?.publicity_profile_version??1),status:"draft",playbill_sync_status:"not_ready"},{onConflict:"project_id,person_id",ignoreDuplicates:true});
   const warnings:string[]=[]; if(pub.error)warnings.push(pub.error.message);
   try{await syncAssignmentToPlaybillAsSystem(String(req.project_id),String(req.role_assignment_id));}catch(e){warnings.push(`Playbill: ${e instanceof Error?e.message:"sync failed"}`);}

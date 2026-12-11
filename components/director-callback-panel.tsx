@@ -1,3 +1,4 @@
+import { confirmedProductionName } from "@/lib/production-display-name";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CallbackRoster, type CallbackRosterApplicant } from "@/components/callback-roster";
@@ -13,7 +14,7 @@ type RosterRow = {
   id: string;
   room_recommendation: string;
   callback_status: string;
-  people: { full_name: string; preferred_name: string } | null;
+  people: { display_name:string; full_name: string; preferred_name: string } | null;
   callback: { status: string; expires_at: string | null; audition_slots: { id: string; session_id: string; starts_at: string } | null } | null;
   draft: { callback_note: string; offer_note: string; updated_at: string } | null;
 };
@@ -41,7 +42,7 @@ export async function DirectorCallbackPanel({ projectId, standalone=false }: { p
   let rosterError = false;
   for (let from=0; ; from+=500) {
     const { data,error } = await admin.from("audition_submissions")
-      .select("id,room_recommendation,callback_status,people(full_name,preferred_name),callback:callback_invitations!callback_invitations_submission_id_fkey(status,expires_at,audition_slots(id,session_id,starts_at)),draft:audition_applicant_messages(callback_note,offer_note,updated_at)")
+      .select("id,room_recommendation,callback_status,people(display_name,full_name,preferred_name),callback:callback_invitations!callback_invitations_submission_id_fkey(status,expires_at,audition_slots(id,session_id,starts_at)),draft:audition_applicant_messages(callback_note,offer_note,updated_at)")
       .eq("project_id",projectId).is("cancelled_at",null).neq("status","cancelled").order("id").range(from,from+499);
     if (error) { rosterError = true; break; }
     rows.push(...(data??[]) as unknown as RosterRow[]);
@@ -54,7 +55,7 @@ export async function DirectorCallbackPanel({ projectId, standalone=false }: { p
     const status = invite?.status === "invited" && invite.expires_at && Date.parse(invite.expires_at)<=Date.now() ? "expired" : invite?.status;
     const recommended = row.room_recommendation==="callback" || row.callback_status==="recommended";
     return {
-      id:row.id, name:row.people?.preferred_name || row.people?.full_name || "Applicant", recommended, slot,
+      id:row.id, name:confirmedProductionName(row.people) || row.people?.preferred_name || row.people?.full_name || "Applicant", recommended, slot,
       status:status ? statusLabels[status] ?? status : recommended ? "Recommended · not invited" : "Not invited",
       callbackNote:row.draft?.callback_note??"", offerNote:row.draft?.offer_note??"", noteRevision:row.draft?.updated_at??"",
     };

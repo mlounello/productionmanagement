@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
+import { parseConfirmedProductionName } from "@/lib/production-name-input";
 import { requireUser } from "@/lib/auth";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { SITE_URL } from "@/lib/config";
@@ -14,11 +15,6 @@ import { checkPlaybillBio, hasPlaybillApproval } from "@/lib/playbill-bio-reconc
 
 const profileSchema = z.object({
   personId: z.string().uuid(),
-  fullName: z.string().trim().min(1, "Full name is required.").max(180),
-  firstName: z.string().trim().max(80).optional(),
-  middleName: z.string().trim().max(80).optional(),
-  lastName: z.string().trim().max(80).optional(),
-  preferredName: z.string().trim().max(120).optional(),
   pronouns: z.string().trim().max(80).optional(),
   vendorNumber: z.string().trim().max(40).optional(),
   phone: z.string().trim().max(40).optional(),
@@ -39,15 +35,27 @@ export async function connectMyProfileAction() {
   redirect("/my-profile?success=Your%20profile%20is%20connected.");
 }
 
+export async function confirmMyProductionNameAction(data: FormData) {
+  await requireUser();
+  const name = parseConfirmedProductionName(data);
+  const person = z.string().uuid().safeParse(data.get("personId"));
+  if (!name.success || !person.success) {
+    const message = !name.success ? name.error.issues[0].message : "Your profile could not be found.";
+    redirect(`/my-profile?error=${encodeURIComponent(message)}#production-name`);
+  }
+  const supabase = await createSupabaseServerClient();
+  const {error} = await supabase.rpc("confirm_my_production_name",{
+    target_person:person.data,first_given:name.data.first,last_given:name.data.last,
+  });
+  if (error) redirect(`/my-profile?error=${encodeURIComponent("Your production name could not be confirmed.")}#production-name`);
+  revalidatePath("/my-profile");
+  redirect("/my-profile?success=Your%20production%20name%20is%20confirmed.#production-name");
+}
+
 export async function updateMyPublicityProfileAction(formData: FormData) {
   const user = await requireUser();
   const parsed = profileSchema.safeParse({
     personId: String(formData.get("personId") ?? ""),
-    fullName: String(formData.get("fullName") ?? ""),
-    firstName: optional(formData, "firstName"),
-    middleName: optional(formData, "middleName"),
-    lastName: optional(formData, "lastName"),
-    preferredName: optional(formData, "preferredName"),
     pronouns: optional(formData, "pronouns"),
     vendorNumber: optional(formData, "vendorNumber"),
     phone: optional(formData, "phone"),
@@ -68,12 +76,7 @@ export async function updateMyPublicityProfileAction(formData: FormData) {
     .maybeSingle();
   if (personError || !person) redirect(`/my-profile?error=${encodeURIComponent(personError?.message ?? "Profile not found.")}`);
 
-  const { error } = await supabase.rpc("update_my_person_profile", {
-    new_full_name: parsed.data.fullName,
-    new_first_name: parsed.data.firstName ?? "",
-    new_middle_name: parsed.data.middleName ?? "",
-    new_last_name: parsed.data.lastName ?? "",
-    new_preferred_name: parsed.data.preferredName ?? "",
+  const { error } = await supabase.rpc("update_my_profile_contact", {
     new_pronouns: parsed.data.pronouns ?? "",
     new_vendor_number: parsed.data.vendorNumber ?? "",
     new_phone: parsed.data.phone ?? "",

@@ -16,6 +16,7 @@ import { attendanceStatusLabels, reportAttendanceSnapshot } from "@/lib/producti
 import { bookReportDefaults, productionReportFields, performanceTimingTotals, reportDepartments, reportFollowUps } from "@/lib/production-report-fields";
 import { FeedbackBanner } from "@/components/ui/feedback-banner";
 import { requireUser } from "@/lib/auth";
+import { confirmedProductionName, productionRosterName } from "@/lib/production-display-name";
 import { productionBookAudiencePath } from "@/lib/production-book-address";
 import { DISABLE_OUTBOUND_EMAIL, SITE_URL } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
@@ -39,7 +40,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     supabase.from("production_event_calls").select("id,calendar_item_id,target_type,target_id,target_key,call_at,release_at,notes").eq("project_id",projectId).order("call_at"),
     supabase.from("production_book_access_links").select("id,label,scope_type,audience_id,person_id,expires_at,revoked_at,last_used_at,created_at").eq("project_id",projectId).order("created_at",{ascending:false}),
     supabase.from("project_roles").select("id,name,role_group,department").eq("project_id",projectId),
-    supabase.from("role_assignments").select("person_id,role_id,status,people(id,full_name)").eq("project_id",projectId).not("status","in",'(declined,withdrawn)')
+    supabase.from("role_assignments").select("person_id,role_id,status,people(id,display_name)").eq("project_id",projectId).not("status","in",'(declined,withdrawn)')
   ]);
   if (!project) notFound();
   const timeFormatter = new Intl.DateTimeFormat("en-US",{dateStyle:"medium",timeStyle:"short",timeZone:project.production_timezone});
@@ -63,7 +64,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
         .select("id,calendar_item_id,report_type,report_date,status,revision,supersedes_report_id,scheduled_start,actual_start,actual_end,updated_at,report_details,general_notes,department_notes,material,follow_up_items,attendance")
         .eq("project_id",projectId).order("report_date",{ascending:false}).order("created_at",{ascending:false}).order("id")
         .range((reportPage-1)*25,reportPage*25),
-      supabase.from("project_memberships").select("people(id,full_name)").eq("project_id",projectId).eq("active",true),
+      supabase.from("project_memberships").select("people(id,display_name)").eq("project_id",projectId).eq("active",true),
     ]) : [null,null];
   const reports = reportResult?.data?.slice(0,25) ?? [];
   const reportError = reportResult?.error;
@@ -79,8 +80,8 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
   const reportOwners = [...new Map([
     ...acceptedPeople,
     ...(reportMembers?.data ?? []).flatMap(member=>{
-      const person = member.people as unknown as {id:string;full_name:string}|null;
-      return person ? [person] : [];
+      const person = member.people as unknown as {id:string;display_name:string}|null;
+      return person ? [{id:person.id,full_name:productionRosterName(person,person.id)}] : [];
     }),
   ].map(person=>[person.id,person])).values()].sort((a,b)=>a.full_name.localeCompare(b.full_name));
   const defaults = bookReportDefaults.safeParse(settings?.report_defaults ?? {});
@@ -108,7 +109,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     view==="resources" ? supabase.rpc("has_app_role",{allowed_roles:["admin","producer"]}) : null,
     view==="activity" && canManageBook ? supabase.from("production_book_activity").select("id,record_type,record_id,actor_id,action,status,occurred_at")
       .eq("project_id",projectId).order("occurred_at",{ascending:false}).order("id",{ascending:false}).limit(100) : null,
-    view==="face-sheet" && canManageBook ? supabase.from("role_assignments").select("person_id,role_id,people(full_name,preferred_name,email,publicity_headshot_url)")
+    view==="face-sheet" && canManageBook ? supabase.from("role_assignments").select("person_id,role_id,people(display_name,email,publicity_headshot_url)")
       .eq("project_id",projectId).eq("status","accepted") : null,
     view==="access" && canManageBook && acceptedIds.has(query.person ?? "") && audienceRows.length
       ? supabase.from("production_book_audience_people").select("audience_id").in("audience_id",audienceRows.map(audience=>audience.id)).eq("person_id",query.person!)
@@ -154,13 +155,16 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     {section:"call-sheets", items:(bookSheets ?? []).filter(item=>item.status==="published" && canPreviewItem(item)).map(item=>({name:item.title,audiences:item.audience_ids}))},
   ];
   const faceRows = new Map<string, FaceSheetEntry>();
+  const unconfirmedFaceRows = new Set<string>();
   for (const assignment of staffRoster?.data ?? []) {
     const role = (roles ?? []).find(item=>item.id===assignment.role_id);
-    const person = assignment.people as unknown as {full_name:string;preferred_name:string;email:string;publicity_headshot_url:string} | null;
+    const person = assignment.people as unknown as {display_name:string;email:string;publicity_headshot_url:string} | null;
     if (!role || !person) continue;
+    const name = confirmedProductionName(person);
+    if (!name) { unconfirmedFaceRows.add(assignment.person_id); continue; }
     const key = `${role.role_group}:${assignment.person_id}`;
     const row: FaceSheetEntry = faceRows.get(key) ?? {
-      id:assignment.person_id, group:role.role_group, name:person.preferred_name?.trim() || person.full_name,
+      id:assignment.person_id, group:role.role_group, name,
       roles:[], email:person.email, headshot:person.publicity_headshot_url,
     };
     if (role.name && !row.roles.includes(role.name)) row.roles.push(role.name);
@@ -378,8 +382,9 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
         </section>}
         {view==="face-sheet" && canManageBook && <section className="panel">
           <h2>Company by production group</h2>
-          <p className="muted">The staff face sheet updates as people accept roles and edit their profiles.</p>
-          {staffRoster?.error ? <p role="alert">The face sheet could not be loaded.</p> : <ProductionBookDirectory entries={[...faceRows.values()]}/>}
+          <p className="muted">The face sheet updates when participants accept their roles and confirm their production names.</p>
+          {unconfirmedFaceRows.size>0 && <p>{unconfirmedFaceRows.size} accepted {unconfirmedFaceRows.size===1 ? "participant is" : "participants are"} waiting to confirm a name in My Profile.</p>}
+          {staffRoster?.error ? <p role="alert">The face sheet could not be loaded.</p> : faceRows.size>0 ? <ProductionBookDirectory entries={[...faceRows.values()]}/> : <p>No confirmed production names yet.</p>}
         </section>}
         {view==="settings" && canManageBook && <section className="panel"><h2>Participant modules</h2>
           <p>Choose which sections are available for this production. Audience permissions still apply, and empty sections stay out of the participant menu.</p>

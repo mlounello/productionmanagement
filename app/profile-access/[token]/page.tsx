@@ -1,3 +1,4 @@
+import { confirmedProductionName } from "@/lib/production-display-name";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
@@ -15,7 +16,7 @@ export default async function ProfileAccessContinuePage({ params, searchParams }
   const query = await searchParams;
   const access = await getProfileAccessLink(token, { includeUsed: true });
   if (!access) notFound();
-  const person = access.people as unknown as { full_name: string; preferred_name: string } | null;
+  const person = access.people as unknown as { display_name: string } | null;
   const auditionDestination = signInDestination(access.destination_path);
   const isAuditionInvite = auditionDestination !== "/projects";
   if (access.used_at) {
@@ -41,7 +42,7 @@ export default async function ProfileAccessContinuePage({ params, searchParams }
   return <div className="page"><section className="panel" style={{ maxWidth: 600 }}>
     <p className="eyebrow">{isAuditionInvite ? "Secure Audition Access" : "Secure Profile Access"}</p>
     <h1>{isAuditionInvite ? "Ready to open your audition workspace?" : "Ready to open your profile?"}</h1>
-    <p><strong>{person?.preferred_name || person?.full_name || "Production contributor"}</strong></p>
+    <p><strong>{confirmedProductionName(person) || "Production contributor"}</strong></p>
     <p className="muted">Choose Continue to securely sign in and open your {isAuditionInvite ? "assigned audition workspace" : "Production Management profile"}.</p>
     {query?.error ? <p className="setup-warning">{query.error}</p> : null}
     <form action={`/profile-access/${encodeURIComponent(token)}/continue`} method="post"><button type="submit">{isAuditionInvite ? "Continue to auditions" : "Continue to my profile"}</button></form>

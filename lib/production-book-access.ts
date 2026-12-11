@@ -1,5 +1,6 @@
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { callTargetsPerson, hashProductionBookToken, isUsableAccessLink } from "@/lib/production-book";
+import { confirmedProductionName } from "@/lib/production-display-name";
 import { primaryCalls } from "@/lib/production-operations";
 
 import { resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
@@ -19,7 +20,7 @@ export async function loadProductionBookAccess(token: string) {
     admin.from("projects").select("id,title,description,venue,starts_on,ends_on,poster_image_url,production_book_enabled,production_timezone").eq("id",link.project_id).maybeSingle(),
     admin.from("production_book_settings").select("overview,venue_details,contact_email,default_contact_visibility,participant_modules").eq("project_id",link.project_id).maybeSingle(),
     admin.from("production_book_audiences").select("id,slug,name,sections,role_groups,departments,active").eq("project_id",link.project_id).eq("active",true).order("sort_order"),
-    admin.from("role_assignments").select("id,person_id,role_id,status,assignment_kind,people(id,full_name,preferred_name,email,phone,pronouns,publicity_headshot_url),project_roles!inner(id,project_id,name,role_group,department)").eq("project_id",link.project_id).eq("project_roles.project_id",link.project_id).eq("status","accepted"),
+    admin.from("role_assignments").select("id,person_id,role_id,status,assignment_kind,people(id,display_name,email,publicity_headshot_url),project_roles!inner(id,project_id,name,role_group,department)").eq("project_id",link.project_id).eq("project_roles.project_id",link.project_id).eq("status","accepted"),
     link.person_id ? admin.from("production_book_audience_people").select("audience_id").eq("person_id",link.person_id) : Promise.resolve({data:[],error:null})
   ]);
   if (!project?.production_book_enabled || settingsError || audienceError || assignmentError || membershipError) return null;
@@ -84,14 +85,16 @@ export async function loadProductionBookAccess(token: string) {
   const directoryConsent = new Map((contactSharing ?? []).map(consent=>[consent.person_id,consent]));
   if (sections.has("directory") && link.scope_type !== "calendar") {
     for (const assignment of assignmentRows) {
-      const person = assignment.people as unknown as {id:string;full_name:string;preferred_name:string;pronouns:string;publicity_headshot_url:string;email:string;phone:string} | null;
+      const person = assignment.people as unknown as {id:string;display_name:string;publicity_headshot_url:string;email:string} | null;
       const role = assignment.project_roles as unknown as {name:string;role_group:string;department:string} | null;
       if (!person || !role || !directoryGroups.has(role.role_group)) continue;
+      const name = confirmedProductionName(person);
+      if (!name) continue;
       const consent = directoryConsent.get(person.id);
       const canShowContact = consent && visibleTo(consent.audience_ids);
       const key = `${role.role_group}:${person.id}`;
       const entry = directory.get(key) ?? {
-        id:person.id,group:role.role_group,name:person.preferred_name?.trim() || person.full_name,
+        id:person.id,group:role.role_group,name,
         roles:[], headshot:person.publicity_headshot_url,
         email:canShowContact && consent.share_email ? person.email : undefined,
       };

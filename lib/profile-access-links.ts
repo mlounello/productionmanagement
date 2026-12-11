@@ -1,3 +1,4 @@
+import { confirmedProductionName } from "@/lib/production-display-name";
 import { createHash, randomBytes } from "node:crypto";
 import { SITE_URL } from "@/lib/config";
 import { sendHtmlEmail, renderTemplate } from "@/lib/outbound-email";
@@ -64,7 +65,7 @@ export async function createProfileAccessUrl(person: { id: string; email: string
 export async function sendBrandedProfileAccessLink(personId: string, actorUserId: string | null) {
   const admin = createSupabaseAdminClient();
   const { data: person, error: personError } = await admin.from("people")
-    .select("id, full_name, preferred_name, email")
+    .select("id, display_name, email")
     .eq("id", personId)
     .maybeSingle();
   if (personError || !person) throw new Error(personError?.message ?? "Person not found.");
@@ -73,7 +74,7 @@ export async function sendBrandedProfileAccessLink(personId: string, actorUserId
 
   const access = await createProfileAccessUrl({ id: String(person.id), email }, actorUserId);
   const variables = {
-    person_name: String(person.preferred_name || person.full_name),
+    person_name: confirmedProductionName(person) || "Production contributor",
     profile_access_url: access.url,
     expires_in: `${LINK_LIFETIME_DAYS} days`
   };
@@ -105,7 +106,7 @@ export async function sendPublicityReminder(
 ) {
   const admin = createSupabaseAdminClient();
   const [{ data: person }, { data: project }, { data: initialSubmission }, { data: settings }, { data: playbillLink }] = await Promise.all([
-    admin.from("people").select("id, full_name, preferred_name, email, publicity_bio, publicity_headshot_url").eq("id", personId).maybeSingle(),
+    admin.from("people").select("id, display_name, email, publicity_bio, publicity_headshot_url").eq("id", personId).maybeSingle(),
     admin.from("projects").select("id, title, status, operations_suspended").eq("id", projectId).maybeSingle(),
     admin.from("project_publicity_submissions").select("id, bio, headshot_url, status, playbill_submission_status, reminder_count, bio_required").eq("project_id", projectId).eq("person_id", personId).maybeSingle(),
     admin.from("project_publicity_settings").select("bio_due_on, headshot_due_on, reminders_enabled, bio_character_limit").eq("project_id", projectId).maybeSingle(),
@@ -148,7 +149,7 @@ export async function sendPublicityReminder(
 
   const access = await createProfileAccessUrl({ id: String(person.id), email }, actorUserId);
   const variables = {
-    person_name: String(person.preferred_name || person.full_name),
+    person_name: confirmedProductionName(person) || "Production contributor",
     project_title: String(project.title),
     outstanding_items: outstanding.join(", "),
     bio_due_date: dateLabel(settings?.bio_due_on),
@@ -216,7 +217,7 @@ export async function sendProfileAccessForEmail(email: string) {
 export async function getProfileAccessLink(token: string, options: { includeUsed?: boolean } = {}) {
   const admin = createSupabaseAdminClient();
   const { data } = await admin.from("profile_access_links")
-    .select("id, person_id, email, expires_at, used_at, destination_path, people(full_name, preferred_name)")
+    .select("id, person_id, email, expires_at, used_at, destination_path, people(display_name)")
     .eq("token_hash", hashProfileAccessToken(token))
     .maybeSingle();
   if (!data || (!options.includeUsed && data.used_at) || new Date(String(data.expires_at)).getTime() <= Date.now()) return null;

@@ -2,6 +2,7 @@ import Link from "next/link";
 import { requireUser } from "@/lib/auth";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
+import { ProductionDisplayNameFields } from "@/components/production-display-name-fields";
 import { ProfileHeadshotUploader } from "@/components/profile-headshot-uploader";
 import { PublicityBioField, PublicityBioPreview } from "@/components/publicity-bio-field";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -10,6 +11,7 @@ import { projectOperationsEnabled } from "@/lib/project-lifecycle";
 import {
   approveMyPublicitySubmissionAction,
   connectMyProfileAction,
+  confirmMyProductionNameAction,
   requestMyEmailChangeAction,
   setMyProjectBioRequiredAction,
   updateMyProjectPublicityBioAction,
@@ -19,8 +21,7 @@ import {
 export const dynamic = "force-dynamic";
 
 type Profile = {
-  id: string; full_name: string; first_name: string; middle_name: string; last_name: string;
-  preferred_name: string; email: string; vendor_number: string; phone: string; pronouns: string;
+  id: string; display_name: string; display_first_name: string; display_last_name: string; email: string; vendor_number: string; phone: string; pronouns: string;
   publicity_bio: string; publicity_headshot_url: string; publicity_profile_version: number;
   performance_interests:string[];technical_interests:string[];vocal_range:string;instruments:string;special_skills:string;performance_experience:string;technical_experience:string;certifications_training:string;dance_styles:string[];dance_experience:string;
 };
@@ -43,7 +44,7 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
   const supabase = await createSupabaseServerClient();
   const { data: profile } = await supabase
     .from("people")
-    .select("id, full_name, first_name, middle_name, last_name, preferred_name, email, vendor_number, phone, pronouns, publicity_bio, publicity_headshot_url, publicity_profile_version, performance_interests, technical_interests, vocal_range, instruments, special_skills, performance_experience, technical_experience, certifications_training, dance_styles, dance_experience")
+    .select("id, display_name, display_first_name, display_last_name, email, vendor_number, phone, pronouns, publicity_bio, publicity_headshot_url, publicity_profile_version, performance_interests, technical_interests, vocal_range, instruments, special_skills, performance_experience, technical_experience, certifications_training, dance_styles, dance_experience")
     .eq("auth_user_id", user.id)
     .maybeSingle();
 
@@ -88,7 +89,7 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
 
   return (
     <div className="page workspace-page">
-      <div className="page-header"><div><p className="eyebrow">My Profile</p><h1>{typedProfile.full_name}</h1><p className="muted">Keep your contact and publicity information current without creating or remembering a password.</p></div></div>
+      <div className="page-header"><div><p className="eyebrow">My Profile</p><h1>{typedProfile.display_name || "Your production profile"}</h1><p className="muted">Keep your contact and publicity information current without creating or remembering a password.</p></div></div>
       {query?.error ? <p className="setup-warning">{query.error}</p> : null}
       {query?.success ? <p className="setup-success">{query.success}</p> : null}
 
@@ -98,28 +99,29 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
         <div className="compact-list">{availabilityRows.map((access) => <div className="compact-row" key={access.project_id}><div><strong>{access.projects?.title ?? "Production"}</strong><span>Cast conflicts and availability calendar</span></div><Link className="button" href={`/projects/${access.project_id}/availability`}>View Cast Availability</Link></div>)}</div>
       </section> : null}
 
+      <section className="panel workspace-section" id="production-name">
+        {typedProfile.display_name ? <p>Confirmed as <strong>{typedProfile.display_name}</strong></p>
+          : <p>Confirm your production name to add it to the face sheet and rosters.</p>}
+        <form action={confirmMyProductionNameAction} className="stacked-form">
+          <input type="hidden" name="personId" value={typedProfile.id}/>
+          <ProductionDisplayNameFields initialFirst={typedProfile.display_first_name} initialLast={typedProfile.display_last_name}/>
+          <button>Confirm my production name</button>
+        </form>
+      </section>
+
       <div className="grid two">
         <section className="panel">
           <p className="eyebrow">Profile Details</p><h2>Your information</h2>
           <form id={profileFormId} action={updateMyPublicityProfileAction} className="stacked-form">
             <FormDraftPreserver formId={profileFormId} storageKey={`my-profile-fields:${typedProfile.id}`} excludeNames={["personId", "bio"]} clearWhenSuccessIncludes="Profile saved." />
             <input type="hidden" name="personId" value={typedProfile.id} />
-            <label className="field"><span>Full name</span><input name="fullName" defaultValue={typedProfile.full_name} required /></label>
-            <div className="form-row">
-              <label className="field"><span>First name</span><input name="firstName" defaultValue={typedProfile.first_name} /></label>
-              <label className="field"><span>Middle name</span><input name="middleName" defaultValue={typedProfile.middle_name} /></label>
-            </div>
-            <div className="form-row">
-              <label className="field"><span>Last name</span><input name="lastName" defaultValue={typedProfile.last_name} /></label>
-              <label className="field"><span>Preferred name</span><input name="preferredName" defaultValue={typedProfile.preferred_name} /></label>
-            </div>
             <div className="form-row">
               <label className="field"><span>Pronouns</span><input name="pronouns" defaultValue={typedProfile.pronouns} /></label>
               <label className="field"><span>90#</span><input name="vendorNumber" defaultValue={typedProfile.vendor_number} /></label>
             </div>
             <label className="field"><span>Phone number</span><input name="phone" type="tel" defaultValue={typedProfile.phone} /></label>
             <details className="drawer-section"><summary>Interests, skills, and experience</summary><label className="field"><span>Technical interests (comma separated)</span><textarea name="technicalInterests" rows={3} defaultValue={typedProfile.technical_interests.join(", ")}/></label><label className="field"><span>Performance interests (comma separated)</span><textarea name="performanceInterests" rows={3} defaultValue={typedProfile.performance_interests.join(", ")}/></label><div className="form-row"><label className="field"><span>Vocal range</span><input name="vocalRange" defaultValue={typedProfile.vocal_range}/></label><label className="field"><span>Dance styles (comma separated)</span><input name="danceStyles" defaultValue={typedProfile.dance_styles.join(", ")}/></label></div><label className="field"><span>Instruments and proficiency</span><textarea name="instruments" rows={3} defaultValue={typedProfile.instruments}/></label><label className="field"><span>Special skills</span><textarea name="specialSkills" rows={3} defaultValue={typedProfile.special_skills}/></label><label className="field"><span>Performance experience</span><textarea name="performanceExperience" rows={4} defaultValue={typedProfile.performance_experience}/></label><label className="field"><span>Technical experience</span><textarea name="technicalExperience" rows={4} defaultValue={typedProfile.technical_experience}/></label><label className="field"><span>Dance and movement experience</span><textarea name="danceExperience" rows={3} defaultValue={typedProfile.dance_experience}/></label><label className="field"><span>Certifications and training</span><textarea name="certificationsTraining" rows={3} defaultValue={typedProfile.certifications_training}/></label></details>
-            <PublicityBioField name="bio" label="Overall publicity bio" initialValue={typedProfile.publicity_bio} previewName={typedProfile.preferred_name || typedProfile.full_name} previewRole="Role supplied by each production" characterLimit={350} draftKey={`my-profile-bio:${typedProfile.id}`} clearDraftWhenSuccessIncludes="Profile saved." />
+            <PublicityBioField name="bio" label="Overall publicity bio" initialValue={typedProfile.publicity_bio} previewName={typedProfile.display_name || "Your production name"} previewRole="Role supplied by each production" characterLimit={350} draftKey={`my-profile-bio:${typedProfile.id}`} clearDraftWhenSuccessIncludes="Profile saved." />
             <p className="muted">New productions begin with this reusable 350-character bio. Saving it also fills any empty, unlocked show bio; a show-specific bio you already edited is never overwritten.</p>
             <button type="submit">Save my profile</button>
           </form>
@@ -137,10 +139,10 @@ export default async function MyProfilePage({ searchParams }: { searchParams?: P
           {typedProfile.publicity_headshot_url ? (
             <>
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={typedProfile.publicity_headshot_url} alt={`${typedProfile.full_name} headshot`} style={{ width: "100%", maxWidth: 360, borderRadius: 12, marginBottom: 16 }} />
+              <img src={typedProfile.publicity_headshot_url} alt={`${typedProfile.display_name || "Production contributor"} headshot`} style={{ width: "100%", maxWidth: 360, borderRadius: 12, marginBottom: 16 }} />
               <p><a className="button secondary" href={`/api/people/${typedProfile.id}/headshot/download`}>Download my headshot</a></p>
             </>
-          ) : <div className="headshot-placeholder"><span>{typedProfile.full_name.slice(0, 1).toUpperCase()}</span></div>}
+          ) : <div className="headshot-placeholder"><span>{typedProfile.display_name || "Production contributor".slice(0, 1).toUpperCase()}</span></div>}
           <ProfileHeadshotUploader personId={typedProfile.id} />
         </section>
       </div>

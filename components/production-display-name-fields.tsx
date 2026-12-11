@@ -1,0 +1,25 @@
+"use client";
+
+import { useState } from "react";
+import { formatProductionDisplayName } from "@/lib/production-display-name";
+
+export function ProductionDisplayNameFields({initialFirst="",initialLast=""}: {
+  initialFirst?:string;initialLast?:string;
+}) {
+  const [first,setFirst]=useState(initialFirst);
+  const [last,setLast]=useState(initialLast);
+  const [confirmed,setConfirmed]=useState(false);
+  const preview=formatProductionDisplayName(first,last);
+  return <fieldset className="stacked-form">
+    <legend>Name your production team sees</legend>
+    <div className="form-row">
+      <label className="field"><span>First name you go by</span><input name="displayFirstName" required maxLength={80}
+        value={first} onChange={event=>{setFirst(event.target.value);setConfirmed(false);}}/></label>
+      <label className="field"><span>Last name you go by (optional)</span><input name="displayLastName" maxLength={80}
+        value={last} onChange={event=>{setLast(event.target.value);setConfirmed(false);}}/></label>
+    </div>
+    <p aria-live="polite">{preview ? <>Your face sheet and rosters will show <strong>{preview}</strong>.</> : "Enter the name you want on the face sheet and rosters."}</p>
+    <label className="checkline"><input name="confirmDisplayName" type="checkbox" required checked={confirmed}
+      onChange={event=>setConfirmed(event.target.checked)}/>Show this name on the face sheet and rosters.</label>
+  </fieldset>;
+}

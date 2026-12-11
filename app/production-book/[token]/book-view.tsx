@@ -6,7 +6,7 @@ import { loadProductionBookAccess } from "@/lib/production-book-access";
 import { acknowledgeFromMyBookAction } from "./actions";
 
 type CalendarEvent = { id: string; title: string; starts_at: string; ends_at: string | null; location: string; status: string };
-type Person = { id:string; full_name:string; preferred_name:string; email:string; phone:string; pronouns:string; publicity_headshot_url:string };
+type Person = { id:string; display_name:string };
 const dateOnly = (value: string | null) => value ? new Intl.DateTimeFormat("en-US", {
   month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
 }).format(new Date(`${value}T00:00:00Z`)) : "TBD";
@@ -92,7 +92,7 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
       {view === "home" && project.poster_image_url && <Image unoptimized src={project.poster_image_url} alt="" width={160} height={160}/>}
       <div><p className="eyebrow">Production Book</p><h1>{view === "home" ? project.title : current.label}</h1>
         {view !== "home" ? <a className="book-project-link" href={base}>{project.title}</a>
-          : participant && <p className="participant-greeting">Hi, {participant.preferred_name || participant.full_name}</p>}
+          : participant?.display_name && <p className="participant-greeting">Hi, {participant.display_name}</p>}
         {view === "home" && sections.has("overview") && (settings?.overview || settings?.venue_details || project.starts_on || project.ends_on) && project.venue && <p>{project.venue}</p>}
       </div>
     </header>
@@ -104,6 +104,11 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
       {view==="updates" && ack==="unavailable" && <p role="alert" className="setup-warning">This request was already handled or is no longer current.</p>}
       {view==="updates" && pendingActionsPanel}
       {view === "home" && <>
+        {participant && !participant.display_name && <section className="participant-book-section">
+          <h2>Confirm your production name</h2>
+          <p>Choose the name you want the team to see on the face sheet and rosters.</p>
+          <a className="button secondary" href="/profile-access">Open my secure profile</a>
+        </section>}
         {(sorted.length>0 || contact) && <div className="book-home-top">
           {sorted.length>0 && <section className="book-next-call">
             <p className="eyebrow">{participant ? "Your next call" : "Next on the schedule"}</p>

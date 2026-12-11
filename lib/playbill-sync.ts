@@ -21,7 +21,7 @@ import {
 } from "@/lib/playbill";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
-import { firstAndLastName } from "@/lib/person-display-name";
+import { confirmedProductionName } from "@/lib/production-display-name";
 
 type PmClient = Awaited<ReturnType<typeof createSupabaseServerClient>>;
 
@@ -257,18 +257,20 @@ async function syncAssignmentToPlaybillWithClient(
   const assignmentKind = String(assignment.assignment_kind ?? "primary");
   const { data: person, error: personError } = await supabase
     .from("people")
-    .select("id, full_name, first_name, last_name, preferred_name, pronouns, email")
+    .select("id, display_name, display_first_name, display_last_name, pronouns, email")
     .eq("id", String(assignment.person_id))
     .maybeSingle();
   if (personError) throw new Error(personError.message);
   if (!person) throw new Error("Assigned person not found.");
 
+  const productionName = confirmedProductionName(person);
+  if (!productionName) throw new Error("The participant must confirm their production name before syncing to Playbill.");
   const personInput = {
     programId: String(show.program_id),
-    fullName: firstAndLastName(person),
-    firstName: String(person.preferred_name || person.first_name || "").trim(),
-    lastName: String(person.last_name ?? ""),
-    preferredName: String(person.preferred_name ?? ""),
+    fullName: productionName,
+    firstName: String(person.display_first_name),
+    lastName: String(person.display_last_name),
+    preferredName: String(person.display_first_name),
     pronouns: String(person.pronouns ?? ""),
     email: String(person.email ?? ""),
     roleTitle: String(role.name),

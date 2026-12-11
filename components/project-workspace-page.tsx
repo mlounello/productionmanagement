@@ -1,3 +1,4 @@
+import { productionRosterName } from "@/lib/production-display-name";
 import { easternDateTimeInput } from "@/lib/production-time";
 import Link from "next/link";
 import { CastingOverviewNotice } from "@/components/casting-overview-notice";
@@ -133,6 +134,7 @@ type ProjectRole = {
 type Person = {
   id: string;
   full_name: string;
+  display_name: string;
   first_name: string;
   middle_name: string;
   last_name: string;
@@ -473,7 +475,7 @@ export default async function ProjectWorkspacePage({
       .order("name", { ascending: true }) : Promise.resolve({ data: [] }),
     needsPeople ? supabase
       .from("people")
-      .select("id, full_name, first_name, middle_name, last_name, preferred_name, email, vendor_number, phone, pronouns, affiliation, person_type, status, is_siena_employee, publicity_headshot_url, performance_interests, technical_interests, vocal_range, instruments, special_skills, performance_experience, technical_experience, certifications_training, dance_styles, dance_experience")
+      .select("id, full_name, display_name, first_name, middle_name, last_name, preferred_name, email, vendor_number, phone, pronouns, affiliation, person_type, status, is_siena_employee, publicity_headshot_url, performance_interests, technical_interests, vocal_range, instruments, special_skills, performance_experience, technical_experience, certifications_training, dance_styles, dance_experience")
       .order("full_name", { ascending: true }) : Promise.resolve({ data: [] }),
     needsAssignments ? supabase
       .from("role_assignments")
@@ -1508,7 +1510,7 @@ export default async function ProjectWorkspacePage({
                 <details className="assignment-card" id={`assignment-${assignment.id}`} key={assignment.id}>
                   <summary>
                     <div>
-                      <strong>{person?.full_name ?? "Unknown person"}</strong>
+                      <strong>{productionRosterName(person,assignment.person_id)}</strong>
                       <span>
                         {role?.name ?? "Unknown role"} · {titleCase(assignment.assignment_kind)}
                       </span>

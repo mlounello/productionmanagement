@@ -1,3 +1,4 @@
+import { confirmedProductionName, productionRosterName } from "@/lib/production-display-name";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
@@ -11,7 +12,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 
 export const dynamic = "force-dynamic";
 
-type PersonName = { full_name: string; preferred_name: string };
+type PersonName = { display_name:string; full_name: string; preferred_name: string };
 type CastingApplicant = {
   id: string;
   person_id: string;
@@ -59,7 +60,7 @@ export default async function CastingAvailabilityPage({ params, searchParams }: 
     admin.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,call_type,max_call_minutes,collect_preferences,applies_to,required,instructions,schedule_category,location,include_in_audition")
       .eq("project_id", projectId).eq("active", true).in("applies_to", ["cast", "all"]),
     admin.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id", projectId).maybeSingle(),
-    roster === "cast" ? admin.from("role_assignments").select("person_id,people(full_name,preferred_name),project_roles!inner(name)")
+    roster === "cast" ? admin.from("role_assignments").select("person_id,people(display_name),project_roles!inner(name)")
       .eq("project_id", projectId).eq("status", "accepted").eq("project_roles.role_group", "cast") : Promise.resolve({ data: [], error: null }),
     roster === "cast" ? admin.from("rehearsal_conflict_responses").select("id,person_id,source_type,source_id,responses,one_off_conflicts,submitted_at")
       .eq("project_id", projectId).neq("source_type", "audition_submission") : Promise.resolve({ data: [], error: null }),
@@ -69,7 +70,7 @@ export default async function CastingAvailabilityPage({ params, searchParams }: 
   const applicants: CastingApplicant[] = [];
   for (let offset = 0; !loadFailed; offset += 500) {
     const { data, error } = await admin.from("audition_submissions")
-      .select("id,person_id,submitted_at,people(full_name,preferred_name),callback:callback_invitations!callback_invitations_submission_id_fkey(status),submitted_name:answers->>full_name,schedule_response:answers->production_schedule_conflicts")
+      .select("id,person_id,submitted_at,people(display_name,full_name,preferred_name),callback:callback_invitations!callback_invitations_submission_id_fkey(status),submitted_name:answers->>full_name,schedule_response:answers->production_schedule_conflicts")
       .eq("project_id", projectId).is("cancelled_at", null).neq("status", "cancelled")
       .order("submitted_at", { ascending: false }).order("id").range(offset, offset + 499);
     if (error) { loadFailed = true; break; }
@@ -82,7 +83,7 @@ export default async function CastingAvailabilityPage({ params, searchParams }: 
     for (const assignment of (castResult.data ?? []) as unknown as CastAssignment[]) {
       if (!assignment.people || !assignment.project_roles) continue;
       const person = people.get(assignment.person_id) ?? castingPerson(
-        assignment.person_id, assignment.people.preferred_name || assignment.people.full_name || "Cast member",
+        assignment.person_id, productionRosterName(assignment.people,assignment.person_id),
       );
       if (!person.roles.includes(assignment.project_roles.name)) person.roles.push(assignment.project_roles.name);
       people.set(person.id, person);
@@ -92,7 +93,7 @@ export default async function CastingAvailabilityPage({ params, searchParams }: 
       if (roster === "callbacks" && applicant.callback?.status !== "booked") continue;
       if (people.has(applicant.person_id)) continue;
       people.set(applicant.person_id, castingPerson(
-        applicant.person_id, applicant.people?.preferred_name || applicant.people?.full_name || applicant.submitted_name || "Applicant",
+        applicant.person_id, confirmedProductionName(applicant.people) || applicant.people?.preferred_name || applicant.people?.full_name || applicant.submitted_name || "Applicant",
       ));
     }
   }
