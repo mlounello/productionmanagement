@@ -13,6 +13,8 @@ import { bookEditorPermissions, bookReportTypes, bookSections, eventDates } from
 import { productionSchedulePattern } from "@/lib/production-schedule-pattern";
 import { needsConflictAcknowledgement, reportedConflicts, type BookCallReview } from "@/lib/production-call-review";
 import { productionDateTime } from "@/lib/production-operations";
+import { occurrenceHasEvent, scheduleOccurrences, type ScheduleWindow } from "@/lib/production-schedule-occurrences";
+import { scheduleCategoryLabels, type ScheduleCategory } from "@/lib/rehearsal-conflicts";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
 const uuid = z.string().uuid();
@@ -368,4 +370,38 @@ export async function queueBookNoticeAction(data: FormData) {
     }
   }
   finish(project,"notices",`${processed} queued or previously delivered. ${recipients.length-processed} skipped or could not queue.`,processed===0);
+}
+
+// Turns one day of the production schedule (Schedule & Conflicts) into a Book
+// event, held as a draft, so calls can be added. Reads the schedule tables only;
+// it never edits them. The day is re-derived on the server, never trusted from the form.
+export async function addCallsToScheduleDayAction(data: FormData) {
+  const { project, db } = await context(data, "manage_schedule", "schedule");
+  const windowId = uuid.parse(field(data, "windowId"));
+  const date = z.string().date().parse(field(data, "date"));
+  const [windowResult, calendarResult, projectResult, eventResult] = await Promise.all([
+    db.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,active,schedule_category,location,applies_to").eq("project_id", project).eq("id", windowId).eq("active", true).limit(1),
+    db.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id", project).limit(1),
+    db.from("projects").select("production_timezone").eq("id", project).limit(1),
+    db.from("calendar_items").select("starts_at").eq("project_id", project).not("starts_at", "is", null),
+  ]);
+  const zone = projectResult.data?.[0]?.production_timezone ?? "America/New_York";
+  const window = (windowResult.data?.[0] ?? null) as ScheduleWindow | null;
+  const occurrence = window ? scheduleOccurrences([window], calendarResult.data?.[0] ?? null).find(item => item.date === date) : undefined;
+  if (!occurrence) finish(project, "schedule", "That day is no longer in the production schedule. Reload the page and try again.", true);
+  const starts = (eventResult.data ?? []).map(row => productionDateTime(row.starts_at, zone));
+  if (occurrenceHasEvent(occurrence, starts)) finish(project, "schedule", "Calls were already added for that day.", true);
+  const label = scheduleCategoryLabels[occurrence.category as ScheduleCategory] ?? "Rehearsal";
+  const { data: ids, error } = await db.rpc("save_book_events", {
+    target_project: project, target_event: null, local_dates: [occurrence.date],
+    payload: {
+      title: occurrence.title, start: occurrence.start, end: occurrence.end, endDays: 0, location: occurrence.location,
+      eventType: label, status: "draft", objectives: "", material: "", audiences: [],
+    },
+  });
+  if (error) finish(project, "schedule", error.message, true);
+  const eventId = (ids as string[] | null)?.[0];
+  const search = new URLSearchParams({ tab: "schedule", success: "Added as a draft. Choose who is called below." });
+  if (eventId) search.set("reviewEvent", eventId);
+  redirect(`/projects/${project}/production-book/operations?${search}#call-review`);
 }

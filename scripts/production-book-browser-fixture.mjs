@@ -60,6 +60,11 @@ const server = createServer(async (request,response) => {
     ],
     production_announcements:[{id:"fixture-update",title:"Bring your script",body:"Check in ten minutes early.",audience_ids:[],person_ids:[],department:"",published_at:starts,status:"published"}],
     calendar_items:[row],
+    project_conflict_calendars:[{project_id:project,starts_on:"2027-01-04",ends_on:"2027-02-28",excluded_dates:["2027-01-18"]}],
+    project_conflict_windows:[
+      {id:"11111111-1111-4111-8111-111111111111",project_id:project,label:"Monday rehearsal",recurrence_type:"weekly",day_of_week:1,event_date:null,starts_at:"18:00:00",ends_at:"22:00:00",active:true,schedule_category:"rehearsal",location:"Black Box",applies_to:"cast"},
+      {id:"22222222-2222-4222-8222-222222222222",project_id:project,label:"Tech 1",recurrence_type:"date",day_of_week:null,event_date:"2027-03-01",starts_at:"18:00:00",ends_at:"22:00:00",active:true,schedule_category:"tech",location:"",applies_to:"all"}
+    ],
     production_schedule_details:[
       {calendar_item_id:event,event_type:"Rehearsal",rehearsal_objectives:"Block Act I",publication_status:"published",audience_ids:[audience],revision:2,calendar_items:row},
       {calendar_item_id:"restricted",audience_ids:["other-audience"],calendar_items:{ ...row,id:"restricted",title:"Restricted fixture event" }},
@@ -88,6 +93,7 @@ const server = createServer(async (request,response) => {
       {person_id:"p2",full_name:"Ben Example",status:null,is_called:true,call_at:starts},
       {person_id:"p3",full_name:"Cy Example",status:null,is_called:true,call_at:starts},
     ];
+    else if (name==="book_schedule_call_filter") payload = {event_ids:[],people:[],departments:[]};
     else if (name==="book_schedule_call_review") {
       // Fake data: Ana reported being unavailable all day; Ben is also called to another event at the same time.
       const localDate = new Date(starts).toLocaleDateString("en-CA",{timeZone:"America/New_York"});

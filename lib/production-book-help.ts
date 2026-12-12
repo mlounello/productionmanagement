@@ -87,8 +87,8 @@ export const bookGuides: BookGuide[] = [
   ], good_to_know: ["Groups follow your project’s roles. Add a Band role and the Band group is ready for an audience.", "Someone in two groups sees both groups’ content once, never twice.", "Being in a group never lets someone edit. Editing is granted separately under Staff access."] },
   { id: "schedule", title: "Create a rehearsal schedule", who: "Stage managers", summary: "Build events and publish them with report times.", steps: [
     "Open Schedule & operations, on the Schedule tab.",
-    "Under Add to the schedule, enter the title, date, start and end times, and location.",
-    "To repeat it, choose daily or weekly and how many times, then save.",
+    "Your rehearsals, tech, dress and show dates from Schedule & Conflicts already appear under “From your production schedule”. Press Add calls on a day to choose who is called.",
+    "For something that isn’t in your production schedule (a fitting, a guest visit), use Add a one-off event and enter the title, date, times and location.",
     "Open Calls & sheets and open the event.",
     "Add report times: choose who they’re for (everyone, a group, a department, or individuals), set the time, and press Add call time.",
     "Set the event’s publication to Published and press Save event publication. Until then it’s a draft nobody can see.",

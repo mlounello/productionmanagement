@@ -13,8 +13,10 @@ import { reportedConflicts, reviewCallAvailability, type BookCallReview } from "
 import { bookEditorPermissions, bookReportTypes, bookSections, productionDateTime } from "@/lib/production-operations";
 import { formatGroupCallOffset, productionSchedulePattern } from "@/lib/production-schedule-pattern";
 import { showKindLabels, showPhaseLabels } from "@/lib/production-show-running";
+import { occurrenceHasEvent, scheduleOccurrences, type ScheduleWindow } from "@/lib/production-schedule-occurrences";
+import { scheduleCategoryLabels, type ScheduleCategory } from "@/lib/rehearsal-conflicts";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { addMeetingActionItem, applyBookPresetAction, applySchedulePatternAction, changeBookPermissionAction, completeMeetingActionItem, saveAudienceAction, saveAudienceMembersAction, saveBookAttendanceAction, saveBookPresetAction, saveBookReportConfigurationAction, saveContactSharingAction, saveMeetingAction, saveReportChoicesAction, saveScheduleAction, saveSchedulePatternAction, setBookEmailUpdatesAction } from "./actions";
+import { addCallsToScheduleDayAction, addMeetingActionItem, applyBookPresetAction, applySchedulePatternAction, changeBookPermissionAction, completeMeetingActionItem, saveAudienceAction, saveAudienceMembersAction, saveBookAttendanceAction, saveBookPresetAction, saveBookReportConfigurationAction, saveContactSharingAction, saveMeetingAction, saveReportChoicesAction, saveScheduleAction, saveSchedulePatternAction, setBookEmailUpdatesAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const tabs = ["schedule", "meetings", "attendance", "notices", "settings"] as const;
@@ -308,6 +310,14 @@ export default async function OperationsPage({ params, searchParams }: {
       .not("configuration->schedule_pattern","is",null).order("name").limit(50) : null,
     tab === "schedule" ? db.rpc("has_production_book_permission",{target_project_id:projectId,requested:"manage_calls"}) : null,
   ]);
+  const [windowRows, calendarRow] = tab === "schedule" ? await Promise.all([
+    db.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,active,schedule_category,location,applies_to").eq("project_id",projectId).eq("active",true),
+    db.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id",projectId).maybeSingle(),
+  ]) : [null,null];
+  const eventStarts = events.map(event=>productionDateTime(event.starts_at,zone));
+  const planDays = scheduleOccurrences((windowRows?.data ?? []) as ScheduleWindow[], calendarRow?.data ?? null);
+  const todayLocal = productionDateTime(new Date().toISOString(),zone).slice(0,10);
+  const upcomingPlan = planDays.filter(day=>day.date >= todayLocal);
   const memberNames = new Map<string,string>();
   for (const member of members?.data ?? []) {
     const person = member.people as unknown as {full_name:string} | null;
@@ -327,9 +337,22 @@ export default async function OperationsPage({ params, searchParams }: {
       id:event.id,title:event.title,start:productionDateTime(event.starts_at,zone),
       end:productionDateTime(event.ends_at,zone) || undefined,canceled:event.publication_status==="canceled",
     }))}/>}
+    {tab === "schedule" && <section className="panel" id="production-schedule-days">
+      <div className="section-heading"><div><p className="eyebrow">From your production schedule</p><h2>Rehearsals and show dates you already set up</h2>
+        <p className="muted">This list comes straight from Schedule &amp; Conflicts. Change dates there, not here. Press “Add calls” to choose who is called on a day. Nothing is shown to participants until you publish it.</p></div>
+        <Link className="button secondary" href={`/projects/${projectId}/conflicts`}>Edit production schedule</Link></div>
+      {!planDays.length ? <p className="empty-state">No production schedule yet. Add your rehearsal days and show dates under Schedule &amp; Conflicts and they will appear here.</p> :
+      <div className="compact-list">{upcomingPlan.slice(0,60).map(day=>{
+        const done = occurrenceHasEvent(day,eventStarts);
+        return <div className="compact-row" key={day.key}>
+          <div><strong>{day.title}</strong><span>{day.date} · {day.start}–{day.end}{day.location ? ` · ${day.location}` : ""} · {scheduleCategoryLabels[day.category as ScheduleCategory] ?? day.category}</span></div>
+          {done ? <span className="status-pill">Calls added</span> :
+            <form action={addCallsToScheduleDayAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="windowId" value={day.key.split(":")[0]}/><input type="hidden" name="date" value={day.date}/><button className="button secondary" type="submit">Add calls</button></form>}
+        </div>;})}
+        {upcomingPlan.length > 60 && <p className="muted">Showing the next 60 days.</p>}</div>}
+    </section>}
     {tab === "schedule" && <div className="grid two">
-      <section className="panel"><h2>Add to the schedule</h2><p>Times use {zone}.</p>
-        <datalist id="production-event-types">{["Rehearsal","Production Meeting","Fitting","Tech","Dress","Performance","Work Call","Load-In","Strike"].map(kind => <option key={kind} value={kind}/>)}</datalist>
+      <section className="panel"><h2>Add a one-off event</h2><p className="muted">For events that are not part of your production schedule, such as a fitting or a guest visit. Times use {zone}.</p><datalist id="production-event-types">{["Rehearsal","Production Meeting","Fitting","Tech","Dress","Performance","Work Call","Load-In","Strike"].map(kind => <option key={kind} value={kind}/>)}</datalist>
         <ScheduleForm project={projectId} audiences={audiences.filter(a=>a.active)} canPublish={Boolean(canPublish.data)} zone={zone}/>
       </section>
       <section className="panel"><h2>Schedule</h2>

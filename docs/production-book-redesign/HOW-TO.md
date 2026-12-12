@@ -69,8 +69,8 @@ Written for someone using the Production Book for the first time. This file is g
 *For: Stage managers.* Build events and publish them with report times.
 
 1. Open Schedule & operations, on the Schedule tab.
-2. Under Add to the schedule, enter the title, date, start and end times, and location.
-3. To repeat it, choose daily or weekly and how many times, then save.
+2. Your rehearsals, tech, dress and show dates from Schedule & Conflicts already appear under “From your production schedule”. Press Add calls on a day to choose who is called.
+3. For something that isn’t in your production schedule (a fitting, a guest visit), use Add a one-off event and enter the title, date, times and location.
 4. Open Calls & sheets and open the event.
 5. Add report times: choose who they’re for (everyone, a group, a department, or individuals), set the time, and press Add call time.
 6. Set the event’s publication to Published and press Save event publication. Until then it’s a draft nobody can see.

@@ -57,7 +57,8 @@
     "verify:admin-credential": "node --experimental-strip-types scripts/verify-admin-credential.ts",
     "test:production-book-modules": "node --experimental-strip-types --test scripts/production-book-modules.test.ts",
     "test:production-book-auto-sheets": "node --experimental-strip-types --test scripts/production-book-auto-sheets.test.ts",
-    "test:production-call-conflicts": "node --experimental-strip-types --test scripts/production-call-conflicts.test.ts"
+    "test:production-call-conflicts": "node --experimental-strip-types --test scripts/production-call-conflicts.test.ts",
+    "test:production-schedule-occurrences": "node --experimental-strip-types --test scripts/production-schedule-occurrences.test.ts"
   },
   "dependencies": {
     "@fullcalendar/daygrid": "^6.1.20",
