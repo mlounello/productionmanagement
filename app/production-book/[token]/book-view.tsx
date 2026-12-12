@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { PrintButton } from "@/components/print-button";
 import { ProductionBookDirectory } from "@/components/production-book-directory";
 import { loadProductionBookAccess } from "@/lib/production-book-access";
+import { showsModuleLinks, showsNativeContent } from "@/lib/production-book-modules";
 
 /** Staff preview: the already-loaded, already-authorized data plus how to build in-preview links. No credential exists. */
 export type BookPreview = { data: NonNullable<Awaited<ReturnType<typeof loadProductionBookAccess>>>; href: (page: string) => string };
@@ -19,13 +20,24 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
   const data = preview ? preview.data : await loadProductionBookAccess(token);
   const live = !preview;
   if (!data || data.link.scope_type === "calendar") notFound();
-  const { project, settings, sections, directory, personAssignments, resources, announcements, events, calls, callSheets, participantActions } = data;
+  const { project, settings, sections, directory, personAssignments, resources, events, calls, participantActions, moduleLinks, moduleModes } = data;
+  // "Use outside links" hides native content for that section; its links are listed in its place.
+  const announcements = showsNativeContent(moduleModes.announcements) ? data.announcements : [];
+  const callSheets = showsNativeContent(moduleModes["call-sheets"]) ? data.callSheets : [];
+  const nativeSchedule = showsNativeContent(moduleModes.schedule);
+  const linksFor = (module: string) => showsModuleLinks(moduleModes[module]) ? moduleLinks.filter(link => link.module === module) : [];
+  const renderLinks = (module: string) => linksFor(module).length > 0 && <section className="participant-book-section">
+    <h2>Links for this section</h2><div className="resource-grid">
+      {linksFor(module).map(resource=><a key={resource.id} href={resource.url} target="_blank" rel="noreferrer">
+        <span>{resource.category}</span><strong>{resource.name}</strong><p>{resource.description}</p><small>Opens another site ↗</small>
+      </a>)}
+    </div></section>;
   const time = new Intl.DateTimeFormat("en-US", {
     weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: project.production_timezone,
   });
   const dateTime = (value: string | null) => value ? time.format(new Date(value)) : "TBD";
   const participant = personAssignments[0]?.people as unknown as Person | null;
-  const sorted = events.flatMap(detail => {
+  const sorted = (nativeSchedule ? events : []).flatMap(detail => {
     const event = detail.calendar_items as unknown as CalendarEvent | null;
     return event?.starts_at ? [{ detail, event }] : [];
   }).sort((a,b) => a.event.starts_at.localeCompare(b.event.starts_at));
@@ -38,9 +50,9 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
   const pages = [
     {id:"home",label:"Home",enabled:true},
     {id:"my-calls",label:"My Calls",enabled:Boolean(participant) && sections.has("schedule") && myCalls.length>0,description:"Find your report time"},
-    {id:"schedule",label:"Schedule",enabled:sections.has("schedule") && sorted.length>0,description:"See rehearsals and performances"},
-    {id:"updates",label:"Updates",enabled:announcements.length>0 || participantActions.length>0 || Boolean(participant && ack),description:"Read announcements and action items"},
-    {id:"call-sheets",label:"Call Sheets",enabled:callSheets.length>0,description:"Open the published calls for the day"},
+    {id:"schedule",label:"Schedule",enabled:sections.has("schedule") && (sorted.length>0 || linksFor("schedule").length>0),description:"See rehearsals and performances"},
+    {id:"updates",label:"Updates",enabled:announcements.length>0 || linksFor("announcements").length>0 || participantActions.length>0 || Boolean(participant && ack),description:"Read announcements and action items"},
+    {id:"call-sheets",label:"Call Sheets",enabled:callSheets.length>0 || linksFor("call-sheets").length>0,description:"Open the published calls for the day"},
     {id:"resources",label:"Resources",enabled:resources.length>0,description:"Find scripts, forms, and links"},
     {id:"company",label:"Face Sheet",enabled:directory.length>0,description:"Find people and contact details"},
   ].filter(page=>page.enabled);
@@ -158,20 +170,22 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
         })}</div> : <p className="muted">You have no upcoming calls.</p>}
       </section>}
       {view === "schedule" && <section id="schedule" className="participant-book-section">
-        <h2>Production schedule</h2><p className="muted">Times shown in {project.production_timezone}.</p>
-        {live ? <><p><a className="button secondary" href={`/production-book/${token}/calendar.ics`}>Calendar feed</a></p>
+        <h2>Production schedule</h2>{nativeSchedule && <p className="muted">Times shown in {project.production_timezone}.</p>}
+        {nativeSchedule && (live ? <><p><a className="button secondary" href={`/production-book/${token}/calendar.ics`}>Calendar feed</a></p>
         <small>Copy the feed URL into your calendar app. Refresh timing depends on the app.</small></>
-        : <small>Participants see a personal calendar feed here. Feeds are not shown in preview.</small>}
-        {upcoming.length ? renderSchedule(upcoming) : <p>No upcoming events are published.</p>}
-        {past.length>0 && <details className="assignment-card">
+        : <small>Participants see a personal calendar feed here. Feeds are not shown in preview.</small>)}
+        {nativeSchedule && (upcoming.length ? renderSchedule(upcoming) : <p>No upcoming events are published.</p>)}
+        {nativeSchedule && past.length>0 && <details className="assignment-card">
           <summary>Past events ({past.length})</summary>{renderSchedule(past)}
         </details>}
       </section>}
+      {view === "schedule" && renderLinks("schedule")}
       {view === "updates" && announcements.length>0 && <section id="announcements" className="participant-book-section">
         <h2>Announcements</h2>{announcements.length ? <div className="announcement-grid">
           {announcements.map(item=><article key={item.id} className={item.pinned ? "pinned" : undefined}><h3>{item.title}</h3><p>{item.body}</p><small>{dateTime(item.published_at)}</small></article>)}
         </div> : <p className="muted">No current announcements.</p>}
       </section>}
+      {view === "updates" && renderLinks("announcements")}
       {view === "call-sheets" && <section id="call-sheets" className="participant-book-section">
         <h2>Daily call sheets</h2><p className="muted">Each revision records the calls at publication. Check the live schedule for changes.</p>
         {callSheets.map(sheet=><details className="assignment-card" key={sheet.id}>
@@ -191,8 +205,9 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
           {contact && <p><a href={`mailto:${contact}`}>Contact the production team</a></p>}
           {live && <p><a href={`/production-book/${token}/download.pdf?sheet=${sheet.id}`}>Download revision PDF</a></p>}
         </details>)}
-        {!callSheets.length && <p className="muted">No daily call sheets have been published.</p>}
+        {!callSheets.length && !linksFor("call-sheets").length && <p className="muted">No daily call sheets have been published.</p>}
       </section>}
+      {view === "call-sheets" && renderLinks("call-sheets")}
       {view === "resources" && <section id="resources" className="participant-book-section">
         <h2>Links and materials</h2>{!resources.length && <p>No resources have been published yet.</p>}<div className="resource-grid">
           {resources.map(resource=><a key={resource.id} href={resource.url} target="_blank" rel="noreferrer">

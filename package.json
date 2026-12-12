@@ -54,7 +54,9 @@
     "test:guest-artist-offboarding": "node --test scripts/guest-artist-offboarding.test.mjs",
     "test:phase5a-integrations": "node --test scripts/phase5a-integration-boundaries.test.mjs",
     "test:playbill-multi-role-bio": "node --test scripts/playbill-multi-role-bio.test.mjs",
-    "verify:admin-credential": "node --experimental-strip-types scripts/verify-admin-credential.ts"
+    "verify:admin-credential": "node --experimental-strip-types scripts/verify-admin-credential.ts",
+    "test:production-book-modules": "node --experimental-strip-types --test scripts/production-book-modules.test.ts",
+    "test:production-book-auto-sheets": "node --experimental-strip-types --test scripts/production-book-auto-sheets.test.ts"
   },
   "dependencies": {
     "@fullcalendar/daygrid": "^6.1.20",

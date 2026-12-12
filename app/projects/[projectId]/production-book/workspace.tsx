@@ -12,6 +12,8 @@ import { productionBookTemplateVersion } from "@/lib/production-book-template";
 import { missingGroupAudiences } from "@/lib/production-book-audience-sync";
 import { bookChecklist } from "@/lib/production-book-checklist";
 import { bookSections, productionDateTime } from "@/lib/production-operations";
+import { sheetNeedsReview } from "@/lib/production-book-auto-sheets-core";
+import { effectiveModuleModes, legacyModules, moduleModeLabels, moduleModes as allModuleModes } from "@/lib/production-book-modules";
 import { bookGroupName, bookSectionLabels, resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
 import { ProductionDisplayNameFields } from "@/components/production-display-name-fields";
 import { ProductionBookDirectory } from "@/components/production-book-directory";
@@ -27,7 +29,7 @@ import { confirmedProductionName, productionRosterName } from "@/lib/production-
 import { productionBookAudiencePath } from "@/lib/production-book-address";
 import { DISABLE_OUTBOUND_EMAIL, SITE_URL } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { addMissingGroupAudiencesAction, activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookModulesAction, saveBookResourceTemplateAction, setStaffProductionNameAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
+import { setAutoCallSheetsAction, addMissingGroupAudiencesAction, activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookModulesAction, saveBookResourceTemplateAction, setStaffProductionNameAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
 
 export type BookWorkspaceQuery = {error?:string;success?:string;draft?:string;page?:string;group?:string;person?:string;department?:string};
 
@@ -138,6 +140,26 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
   const resourceTemplateSchema = z.object({resource:z.object({name:z.string(),url:z.string().url(),description:z.string()})});
   const base = `/projects/${projectId}/production-book`;
   const modules = settings?.participant_modules ?? bookSections;
+  // Optional until the module-mode database update is applied; a missing table just keeps the on/off checkboxes.
+  const {data:moduleRows,error:moduleRowsError} = await supabase.from("production_book_module_settings").select("module,mode").eq("project_id",projectId);
+  const modeStorage = !moduleRowsError;
+  // Automatic call sheets: optional until the database update exists. Only managers with publish rights see the panel.
+  const autoSheet = view==="calls" && canPublish ? await supabase.from("production_book_settings").select("auto_call_sheet_since,auto_call_sheet_horizon_days,email_updates_enabled").eq("project_id",projectId).maybeSingle() : null;
+  const autoSheetAvailable = Boolean(autoSheet && !autoSheet.error);
+  const reviewSnapshots = view==="calls" ? (await supabase.from("production_call_sheets").select("id,sheet_date,revision,schedule_snapshot").eq("project_id",projectId).eq("status","published")).data ?? [] : [];
+  const localDay = new Intl.DateTimeFormat("en-CA",{timeZone:project.production_timezone,year:"numeric",month:"2-digit",day:"2-digit"});
+  const publishedIds = new Set((details??[]).filter(d=>d.publication_status==="published").map(d=>d.calendar_item_id));
+  const currentFor = (date:string) => (events??[]).filter(e=>publishedIds.has(e.id) && e.status!=="cancelled" && localDay.format(new Date(e.starts_at))===date)
+    .map(e=>({id:e.id,starts_at:e.starts_at,ends_at:e.ends_at,location:e.location??""}));
+  const newestRevision = new Map<string,number>();
+  for (const s of reviewSnapshots) newestRevision.set(s.sheet_date,Math.max(newestRevision.get(s.sheet_date)??0,s.revision));
+  const sheetsToReview = new Set(reviewSnapshots.filter(s=>s.revision===newestRevision.get(s.sheet_date) &&
+    sheetNeedsReview(Array.isArray(s.schedule_snapshot) ? s.schedule_snapshot as {id:string;starts_at:string;ends_at:string|null;location:string}[] : null,currentFor(s.sheet_date))).map(s=>s.id));
+  const modes = effectiveModuleModes(settings?.participant_modules, modeStorage ? moduleRows ?? [] : null);
+  // Existing resources keep their module when edited: fetch it separately because the column is optional too.
+  const {data:resourceModules} = modeStorage ? await supabase.from("production_book_resources").select("id,module").eq("project_id",projectId) : {data:null};
+  const moduleByResource = new Map((resourceModules ?? []).map(row=>[row.id,row.module as string|null]));
+  const moduleChoices = modeStorage ? legacyModules.map(value=>({value,label:bookSectionLabels[value]})) : undefined;
   const missingAudiences = canManageBook ? missingGroupAudiences((roles ?? []).map(role=>role.role_group), audienceRows) : [];
   const checklist = bookChecklist({
     acceptedPeople: acceptedPeople.length,
@@ -488,18 +510,24 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
           <p>Choose which sections are available for this production. Audience permissions still apply, and empty sections stay out of the participant menu.</p>
           <form className="stacked-form" action={saveBookModulesAction}>
             <input type="hidden" name="projectId" value={projectId}/>
-            {bookSections.map(section=><label className="checkline" key={section}><input type="checkbox" name="module" value={section} defaultChecked={modules.includes(section)}/>{bookSectionLabels[section]}</label>)}
+            {modeStorage ? legacyModules.map(section=><fieldset className="module-mode" key={section}>
+              <legend>{bookSectionLabels[section]}</legend>
+              {allModuleModes.map(mode=><label className="checkline" key={mode}>
+                <input type="radio" name={`mode:${section}`} value={mode} defaultChecked={modes[section]===mode}/>
+                <span><strong>{moduleModeLabels[mode].label}</strong> <small>{moduleModeLabels[mode].help}</small></span>
+              </label>)}
+            </fieldset>) : bookSections.map(section=><label className="checkline" key={section}><input type="checkbox" name="module" value={section} defaultChecked={modules.includes(section)}/>{bookSectionLabels[section]}</label>)}
             <button>Save participant modules</button>
           </form>
           <Link href={`${base}/operations?tab=settings#report-choices`}>Configure staff meeting and report forms</Link>
         </section>}
         {view === "resources" && <section className="panel"><h2>Production resources</h2>{!(resources??[]).length && <EmptyState title="No resources yet">Add a link to a Google Drive folder, the script, or a form your company needs. Each one can be shown to everyone or only to certain groups.</EmptyState>}
           <details className="assignment-card"><summary>Add a link or material</summary>
-            <ProductionBookResourceForm {...resourceFormProps}/>
+            <ProductionBookResourceForm {...resourceFormProps} moduleChoices={moduleChoices}/>
           </details>
           {(resources ?? []).map(resource=><details className="assignment-card" key={resource.id}>
             <summary><strong>{resource.name}</strong><span>{resource.category}{resource.staff_only ? " · Staff only" : ""}{resource.active ? "" : " · Inactive"}</span></summary>
-            <ProductionBookResourceForm {...resourceFormProps} resource={resource}/>
+            <ProductionBookResourceForm {...resourceFormProps} resource={{...resource,module:moduleByResource.get(resource.id) ?? null}} moduleChoices={moduleChoices}/>
             {templatePermission?.data && !resource.staff_only && !resource.audience_ids.length && !resource.person_ids.length && !resource.department &&
               <form action={saveBookResourceTemplateAction} className="stacked-form">
                 <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="resourceId" value={resource.id}/>
@@ -532,9 +560,21 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
           </details>)}
         </section>}
         {view === "calls" && <section className="panel"><h2>Daily call sheets</h2>{!(bookSheets??[]).length && <EmptyState title="No call sheets yet">A call sheet gathers one day’s events, report times and notes on a single page for your company. Publish some events first, then create one.</EmptyState>}
+          {autoSheetAvailable && <form className="stacked-form callout-panel" action={setAutoCallSheetsAction}>
+            <input type="hidden" name="projectId" value={projectId}/>
+            <h3>Send call sheets automatically <Hint term="automatic call sheets">Once a day, Prodmind publishes a call sheet for upcoming days that already have published events, then emails everyone in an audience that can see call sheets. It never sends a second sheet for a day that already has one, and it never edits a sheet after it goes out.</Hint></h3>
+            <label className="checkline"><input type="checkbox" name="enable" defaultChecked={Boolean(autoSheet?.data?.auto_call_sheet_since)}/>Create and email a daily call sheet automatically</label>
+            <label className="field"><span>How many days ahead</span><select name="horizonDays" defaultValue={autoSheet?.data?.auto_call_sheet_horizon_days ?? 1}>
+              {[1,2,3,4,5,6,7].map(n=><option key={n} value={n}>{n===1 ? "Tomorrow only" : `The next ${n} days`}</option>)}
+            </select></label>
+            {!autoSheet?.data?.email_updates_enabled && <p role="status" className="setup-warning">Turn on email updates in Book settings first. Automatic call sheets are email.</p>}
+            <p className="muted">Runs once a day, not at a chosen time. If the schedule changes after a sheet is sent, the sheet is flagged here and you decide whether to publish a new revision. Nothing is re-sent automatically.</p>
+            <button>Save automatic call sheet setting</button>
+          </form>}
           <details className="assignment-card"><summary>Create a call sheet</summary><ProductionBookCallSheetForm {...sheetFormProps}/></details>
           {(bookSheets ?? []).map(sheet=><details key={sheet.id} className="assignment-card">
-            <summary><strong>{sheet.title}</strong><span>{sheet.sheet_date} · Revision {sheet.revision} · {sheet.status}</span></summary>
+            <summary><strong>{sheet.title}</strong><span>{sheet.sheet_date} · Revision {sheet.revision} · {sheet.status}{sheetsToReview.has(sheet.id) ? " · Schedule changed since publishing" : ""}</span></summary>
+            {sheetsToReview.has(sheet.id) && <p role="status" className="setup-warning">The published schedule for this day has changed since this sheet went out. Publish a new revision if people need the update.</p>}
             {sheet.status==="draft" ? <ProductionBookCallSheetForm {...sheetFormProps} sheet={sheet}/> : <p className="book-prose">{sheet.notes}</p>}
           </details>)}
         </section>}
