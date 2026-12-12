@@ -8,6 +8,7 @@ import { showsModuleLinks, showsNativeContent } from "@/lib/production-book-modu
 
 /** Staff preview: the already-loaded, already-authorized data plus how to build in-preview links. No credential exists. */
 export type BookPreview = { data: NonNullable<Awaited<ReturnType<typeof loadProductionBookAccess>>>; href: (page: string) => string };
+import { isAllDay } from "@/lib/production-all-day";
 import { DeviceControls } from "@/components/device-controls";
 import { acknowledgeFromMyBookAction, forgetThisDeviceAction } from "./actions";
 
@@ -36,6 +37,9 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
   const time = new Intl.DateTimeFormat("en-US", {
     weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: project.production_timezone,
   });
+  const dayOnly = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: project.production_timezone });
+  const eventWhen = (event: { starts_at: string; ends_at: string | null }) =>
+    isAllDay(event.starts_at, event.ends_at, project.production_timezone) ? `${dayOnly.format(new Date(event.starts_at))} · All day` : dateTime(event.starts_at);
   const dateTime = (value: string | null) => value ? time.format(new Date(value)) : "TBD";
   const participant = personAssignments[0]?.people as unknown as Person | null;
   const sorted = (nativeSchedule ? events : []).flatMap(detail => {
@@ -76,7 +80,7 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
           const canceled = detail.publication_status === "canceled" || event.status === "cancelled";
           const eventCalls = calls.filter(call=>call.calendar_item_id===event.id);
           return <article key={event.id} className={canceled ? "canceled" : undefined}>
-            <div><time>{dateTime(event.starts_at)}</time><h3>{event.title}</h3><p>{event.location || "Location TBD"}</p></div>
+            <div><time>{eventWhen(event)}</time><h3>{event.title}</h3><p>{event.location || "Location TBD"}</p></div>
             <div>
               {canceled && <strong className="danger-text">Canceled</strong>}
               {detail.rehearsal_objectives && <p><strong>Objective:</strong> {detail.rehearsal_objectives}</p>}
@@ -132,7 +136,7 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
             <p className="eyebrow">{participant ? "Your next call" : "Next on the schedule"}</p>
             {next && (!participant || nextCall) ? <>
               <h2>{next.event.title}</h2>
-              <p><strong>{participant ? "Report" : "Starts"} {dateTime(nextCall?.call_at ?? next.event.starts_at)}</strong></p>
+              <p><strong>{participant && nextCall ? "Report" : nextCall ? "Report" : isAllDay(next.event.starts_at, next.event.ends_at, project.production_timezone) ? "" : "Starts"} {nextCall ? dateTime(nextCall.call_at) : eventWhen(next.event)}</strong></p>
               <p>{next.event.location || "Location to be announced"}</p>
               {nextCall?.notes && <p className="book-prose">{nextCall.notes}</p>}
             </> : <><h2>{participant ? "No upcoming calls" : "No upcoming events"}</h2>

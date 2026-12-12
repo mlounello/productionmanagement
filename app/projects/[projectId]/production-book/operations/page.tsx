@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 import { ProjectWorkspaceNav } from "@/components/project-workspace-nav";
 import { FeedbackBanner } from "@/components/ui/feedback-banner";
+import { isAllDay } from "@/lib/production-all-day";
 import { ProductionBookCalendar } from "@/components/production-book-calendar";
 import { PendingChangesBanner } from "@/components/pending-changes-banner";
 import { loadPendingChanges } from "@/lib/production-book-pending-server";
@@ -73,8 +74,8 @@ function CallReview({review,zone}: {review:BookCallReview;zone:string}) {
   })}</ul>;
 }
 
-function ScheduleForm({ project, audiences, canPublish, zone, event }: {
-  project: string; audiences: Audience[]; canPublish: boolean; zone: string; event?: Schedule;
+function ScheduleForm({ project, audiences, canPublish, zone, event, newDate }: {
+  newDate?: string; project: string; audiences: Audience[]; canPublish: boolean; zone: string; event?: Schedule;
 }) {
   const start = productionDateTime(event?.starts_at ?? null, zone);
   const end = productionDateTime(event?.ends_at ?? null, zone);
@@ -89,10 +90,11 @@ function ScheduleForm({ project, audiences, canPublish, zone, event }: {
       <label className="field"><span>Event type</span><input name="eventType" required maxLength={80} defaultValue={event?.event_type ?? "Rehearsal"} list="production-event-types"/></label>
       <label className="field"><span>Location</span><input name="location" maxLength={500} defaultValue={event?.location}/></label>
     </div>
+    <label className="checkline"><input type="checkbox" name="allDay" defaultChecked={isAllDay(event?.starts_at, event?.ends_at, zone)}/>All-day event (no start or end time), like “lighting plans due.” The time boxes below are ignored.</label>
     <div className="form-row">
-      <label className="field"><span>Start date</span><input type="date" name="date" required defaultValue={start.slice(0,10)}/></label>
-      <label className="field"><span>Start time</span><input type="time" name="start" required defaultValue={start.slice(11)}/></label>
-      <label className="field"><span>End time</span><input type="time" name="end" required defaultValue={end.slice(11)}/></label>
+      <label className="field"><span>Start date</span><input type="date" name="date" required defaultValue={start.slice(0,10) || newDate}/></label>
+      <label className="field"><span>Start time</span><input type="time" name="start" defaultValue={start.slice(11)}/></label>
+      <label className="field"><span>End time</span><input type="time" name="end" defaultValue={end.slice(11)}/></label>
       <label className="field"><span>Days after start for end time</span><input type="number" name="endDays" min={0} max={14} defaultValue={Math.max(0,endDays)}/></label>
     </div>
     {!event && <div className="form-row">
@@ -198,7 +200,7 @@ export default async function OperationsPage({ params, searchParams }: {
   params: Promise<{projectId:string}>;
   searchParams: Promise<{
     tab?:string;success?:string;error?:string;from?:string;to?:string;status?:string;meetingEvent?:string;
-    reviewEvent?:string;day?:string;noticeChoice?:string;eventType?:string;audience?:string;participant?:string;department?:string;
+    reviewEvent?:string;newDate?:string;day?:string;noticeChoice?:string;eventType?:string;audience?:string;participant?:string;department?:string;
   }>;
 }) {
   const { projectId } = await params;
@@ -449,8 +451,8 @@ export default async function OperationsPage({ params, searchParams }: {
         {upcomingPlan.length > 60 && <p className="muted">Showing the next 60 days.</p>}</div>}
     </section>}
     {tab === "schedule" && <div className="grid two">
-      <section className="panel"><h2>Add a one-off event</h2><p className="muted">For events that are not part of your production schedule, such as a fitting or a guest visit. Times use {zone}.</p><datalist id="production-event-types">{["Rehearsal","Production Meeting","Design Deadline","Due Date","Fitting","Tech","Dress","Performance","Work Call","Load-In","Strike"].map(kind => <option key={kind} value={kind}/>)}</datalist>
-        <ScheduleForm project={projectId} audiences={audiences.filter(a=>a.active)} canPublish={Boolean(canPublish.data)} zone={zone}/>
+      <section className="panel" id="one-off"><h2>Add a one-off event</h2><p className="muted">For events that are not part of your production schedule, such as a fitting or a guest visit. Times use {zone}.</p><datalist id="production-event-types">{["Rehearsal","Production Meeting","Design Deadline","Due Date","Fitting","Tech","Dress","Performance","Work Call","Load-In","Strike"].map(kind => <option key={kind} value={kind}/>)}</datalist>
+        <ScheduleForm project={projectId} audiences={audiences.filter(a=>a.active)} canPublish={Boolean(canPublish.data)} zone={zone} newDate={/^\d{4}-\d{2}-\d{2}$/.test(query.newDate ?? "") ? query.newDate : undefined}/>
       </section>
       <section className="panel"><h2>Schedule</h2>
         <form className="form-row"><input type="hidden" name="tab" value="schedule"/>

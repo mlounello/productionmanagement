@@ -3,6 +3,7 @@
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
+import interactionPlugin from "@fullcalendar/interaction";
 
 const tones = {
   green: { color: "#006b54", text: "#ffffff" }, gold: { color: "#fcc917", text: "#1f2937" },
@@ -10,9 +11,9 @@ const tones = {
 } as const;
 type Tone = keyof typeof tones;
 
-export function ProductionBookCalendar({ events, planned = [], zone, onSelect }: {
+export function ProductionBookCalendar({ events, planned = [], zone, onSelect, onDateClick }: {
   events: Array<{id:string; title:string; start:string; end?:string; canceled:boolean; tone?:Tone; status?:string}>;
-  planned?: Array<{id:string; title:string; start:string; end?:string; tone:Tone; status:string}>; zone:string; onSelect?: (id:string) => void;
+  planned?: Array<{id:string; title:string; start:string; end?:string; tone:Tone; status:string}>; zone:string; onSelect?: (id:string) => void; onDateClick?: (date:string) => void;
 }) {
   // Open on the next upcoming day (event or schedule day); if everything is past, the most recent one.
   const todayKey = new Date().toISOString().slice(0, 10);
@@ -28,7 +29,8 @@ export function ProductionBookCalendar({ events, planned = [], zone, onSelect }:
       <span><i style={{background:tones.none.color}}/>No answers yet</span>
     </p>
     <FullCalendar
-      plugins={[dayGridPlugin,timeGridPlugin]}
+      plugins={[dayGridPlugin,timeGridPlugin,interactionPlugin]}
+      dateClick={info => onDateClick?.(info.dateStr.slice(0, 10))}
       timeZone="UTC"
       initialDate={startDate}
       initialView="dayGridMonth"

@@ -29,8 +29,11 @@ export function ScheduleWorkspace({ days, choices, zone, projectId, openDay, act
     return () => window.removeEventListener("open-schedule-day", open);
   }, []);
   const day = days.find(item => item.id === selected) ?? null;
+  const oneOffHref = (date?: string) => `/projects/${projectId}/production-book/operations?tab=schedule${date ? `&newDate=${date}` : ""}#one-off`;
   return <>
-    <ProductionBookCalendar zone={zone}
+    <p className="top-actions"><a className="button secondary" href={oneOffHref()}>Add a one-off event</a>
+      <span className="muted">For meetings, deadlines and other events without calls. You can also click an empty day.</span></p>
+    <ProductionBookCalendar zone={zone} onDateClick={date => { if (!days.some(item => item.date === date)) window.location.assign(oneOffHref(date)); }}
       events={days.filter(item => item.eventId).map(item => ({ id: item.id, title: item.title, start: `${item.date}T${item.start}`, end: `${item.date}T${item.end}`,
         canceled: Boolean(item.canceled), tone: item.tone, status: item.status }))}
       planned={days.filter(item => !item.eventId).map(item => ({ id: item.id, title: item.title, start: `${item.date}T${item.start}`, end: `${item.date}T${item.end}`,

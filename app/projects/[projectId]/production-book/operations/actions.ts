@@ -47,7 +47,7 @@ export async function saveScheduleAction(data: FormData) {
     material: z.string().max(2000), audiences: z.array(uuid).max(50),
   }).safeParse({
     id: field(data,"eventId") || undefined, title: field(data,"title"), date: field(data,"date"),
-    start: field(data,"start"), end: field(data,"end"), endDays: field(data,"endDays") || 0,
+    start: data.get("allDay")==="on" ? "00:00" : field(data,"start"), end: data.get("allDay")==="on" ? "23:59" : field(data,"end"), endDays: data.get("allDay")==="on" ? 0 : (field(data,"endDays") || 0),
     pattern: field(data,"pattern") || "once", count: field(data,"count") || 1, location: field(data,"location"),
     eventType: field(data,"eventType"), status: field(data,"status"), objectives: field(data,"objectives"),
     material: field(data,"material"), audiences: data.getAll("audienceId"),
