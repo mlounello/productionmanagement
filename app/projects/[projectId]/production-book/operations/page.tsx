@@ -22,7 +22,7 @@ import type { ConflictPerson } from "@/lib/production-call-targets";
 import { summarizeDay, dayToneColors, type DaySummary } from "@/lib/production-day-status";
 import { scheduleCategoryLabels, type ConflictCalendarSnapshot, type ConflictWindowSnapshot, type ScheduleCategory } from "@/lib/rehearsal-conflicts";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { saveDayCallsAction, updateDayCallAction, removeDayCallAction, addMeetingActionItem, applyBookPresetAction, applySchedulePatternAction, changeBookPermissionAction, completeMeetingActionItem, saveAudienceAction, saveAudienceMembersAction, saveBookAttendanceAction, saveBookPresetAction, saveBookReportConfigurationAction, saveContactSharingAction, saveMeetingAction, saveReportChoicesAction, saveScheduleAction, saveSchedulePatternAction, setBookEmailUpdatesAction } from "./actions";
+import { saveModuleVisibilityAction, saveDayCallsAction, updateDayCallAction, removeDayCallAction, addMeetingActionItem, applyBookPresetAction, applySchedulePatternAction, changeBookPermissionAction, completeMeetingActionItem, saveAudienceAction, saveAudienceMembersAction, saveBookAttendanceAction, saveBookPresetAction, saveBookReportConfigurationAction, saveContactSharingAction, saveMeetingAction, saveReportChoicesAction, saveScheduleAction, saveSchedulePatternAction, setBookEmailUpdatesAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const tabs = ["schedule", "meetings", "attendance", "notices", "settings"] as const;
@@ -411,6 +411,12 @@ export default async function OperationsPage({ params, searchParams }: {
     memberNames.set(member.user_id, person?.full_name || member.title || `${member.role.replaceAll("_"," ")} · …${member.user_id.slice(-8)}`);
   }
 
+  const moduleRows = [
+    {id:"overview",label:"Overview",permissions:["manage_book"]},{id:"directory",label:"Company directory",permissions:["manage_book"]},
+    {id:"resources",label:"Resources and links",permissions:["manage_resources"]},{id:"schedule",label:"Schedule",permissions:["manage_schedule"]},
+    {id:"announcements",label:"Announcements",permissions:["manage_announcements"]},{id:"call-sheets",label:"Call sheets",permissions:["manage_calls","publish"]},
+  ];
+  const editorsFor = (permissions: string[]) => [...new Set((grants?.data ?? []).filter(row=>permissions.includes(row.permission)).map(row=>memberNames.get(row.user_id) ?? "Inactive member"))];
   return <div className="page workspace-page">
     <div className="page-header"><div><p className="eyebrow">Production Book</p><h1>{project.title}</h1></div>
       <div className="top-actions">{canReport.data && <Link className="button secondary" href={`/projects/${projectId}/production-book/show-running`}>Show running</Link>}
@@ -642,6 +648,20 @@ export default async function OperationsPage({ params, searchParams }: {
             </form>
           </details>;
         })}
+      </section>}
+      {canAudience.data && audiences.length > 0 && <section className="panel" id="who-sees-each-section">
+        <div className="section-heading"><div><p className="eyebrow">Sections</p><h2>Who sees and edits each section</h2>
+          <p className="muted">Tick the groups who can see each section of the Book. Sensitive sections can stay with staff only. Groups come from your production’s roles.</p></div></div>
+        <form action={saveModuleVisibilityAction} className="stacked-form"><input type="hidden" name="projectId" value={projectId}/>
+          <div className="table-scroll"><table className="data-table"><thead><tr><th scope="col">Section</th>
+            {audiences.filter(a=>a.active).map(a=><th scope="col" key={a.id}>{a.name}</th>)}<th scope="col">Who can edit</th></tr></thead><tbody>
+            {moduleRows.map(row=><tr key={row.id}><th scope="row">{row.label}</th>
+              {audiences.filter(a=>a.active).map(a=><td key={a.id}><label className="checkline"><input type="checkbox" name="view" value={`${a.id}:${row.id}`}
+                defaultChecked={(a as unknown as {sections?:string[]}).sections?.includes(row.id)} aria-label={`${a.name} can see ${row.label}`}/><span className="sr-only">{a.name} can see {row.label}</span></label></td>)}
+              <td>{editorsFor(row.permissions).length ? editorsFor(row.permissions).join(", ") : <span className="muted">Project managers and producers</span>}</td></tr>)}
+          </tbody></table></div>
+          <p className="muted">To add or remove an editor, use Staff access below. Project managers and producers can always edit.</p>
+          <button type="submit">Save who sees each section</button></form>
       </section>}
       {canSettings.data && <section className="panel"><h2>Staff access</h2>
         <p className="muted">Choose from active project members. Project managers and producers retain their built-in access.</p>

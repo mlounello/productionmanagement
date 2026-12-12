@@ -600,3 +600,56 @@ export async function addMissingGroupAudiencesAction(formData: FormData) {
   revalidatePath(bookSectionPath(projectId, "access"));
   redirect(bookSectionPath(projectId, "access", `Added ${rows.length === 1 ? "an audience" : `${rows.length} audiences`}: ${rows.map(row => row.name).join(", ")}.`));
 }
+
+// Starts this Book from another production the person also manages. Copies only configuration:
+// never people, links, resources, schedule, announcements, reports, or on/off email switches.
+export async function copyBookSettingsAction(formData: FormData) {
+  const user = await requireUser();
+  const projectId = uuid.parse(formData.get("projectId"));
+  const sourceId = uuid.safeParse(formData.get("sourceId"));
+  const copyModules = formData.get("copyModules") === "on", copyReports = formData.get("copyReports") === "on", copyAudiences = formData.get("copyAudiences") === "on";
+  const back = (message: string, error = false) => redirect(bookSectionPath(projectId, "settings", message, error));
+  if (!sourceId.success || sourceId.data === projectId || formData.get("confirmCopy") !== "on" || !(copyModules || copyReports || copyAudiences)) {
+    back("Choose a production, what to copy, and confirm.", true);
+  }
+  const source = sourceId.data!;
+  const supabase = await manager(projectId);
+  const { data: canReadSource } = await supabase.rpc("has_production_book_permission", { target_project_id: source, requested: "manage_book" });
+  if (!canReadSource) back("You can only copy from a production whose Book you manage.", true);
+  const { data: from } = await supabase.from("production_book_settings")
+    .select("participant_modules,report_types,report_defaults,report_departments,default_contact_visibility").eq("project_id", source).maybeSingle();
+  if (!from) back("That production has no Book settings to copy.", true);
+  const settings: Record<string, unknown> = { project_id: projectId, updated_by: user.id };
+  const copied: string[] = [];
+  if (copyModules && from!.participant_modules) { settings.participant_modules = from!.participant_modules; copied.push("modules"); }
+  if (copyReports) {
+    for (const key of ["report_types", "report_defaults", "report_departments", "default_contact_visibility"] as const) {
+      if (from![key] !== null && from![key] !== undefined) settings[key] = from![key];
+    }
+    copied.push("report settings");
+  }
+  if (Object.keys(settings).length > 2) {
+    const { error } = await supabase.from("production_book_settings").upsert(settings, { onConflict: "project_id" });
+    if (error) back("Could not copy the settings.", true);
+  }
+  if (copyModules) {
+    // Four-way module modes exist only after the module-modes migration; skip quietly if absent.
+    const modes = await supabase.from("production_book_module_settings").select("module,mode").eq("project_id", source);
+    if (!modes.error) for (const row of modes.data ?? []) await supabase.rpc("set_book_module_mode", { target_project: projectId, target_module: row.module, new_mode: row.mode });
+  }
+  if (copyAudiences) {
+    const [mine, theirs] = await Promise.all([
+      supabase.from("production_book_audiences").select("slug").eq("project_id", projectId),
+      supabase.from("production_book_audiences").select("slug,name,description,sections,role_groups,departments,sort_order,active").eq("project_id", source),
+    ]);
+    const have = new Set((mine.data ?? []).map(row => row.slug));
+    const missing = (theirs.data ?? []).filter(row => !have.has(row.slug)).map(row => ({ ...row, project_id: projectId }));
+    if (missing.length) {
+      const { error } = await supabase.from("production_book_audiences").insert(missing);
+      if (error) back("Settings were copied, but the audiences could not be.", true);
+    }
+    copied.push(`${missing.length} audience${missing.length === 1 ? "" : "s"}`);
+  }
+  revalidatePath(bookSectionPath(projectId, "settings"));
+  back(`Copied ${copied.join(", ")}. Nothing about people, links, schedules, or email was copied.`);
+}

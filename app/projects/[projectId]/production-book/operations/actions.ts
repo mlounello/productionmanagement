@@ -484,3 +484,19 @@ export async function removeDayCallAction(data: FormData) {
   if (error || !removed?.length) backToDay(project, eventId, error?.message ?? "The call could not be removed.", true);
   backToDay(project, eventId, "Call removed. Call sheets that were already published keep their saved copy.");
 }
+
+// "Who sees each section": the same per-audience section lists the Audience editor uses, shown by section.
+export async function saveModuleVisibilityAction(data: FormData) {
+  const { project, db } = await context(data, "manage_audiences", "settings");
+  const { data: audiences, error } = await db.from("production_book_audiences").select("id,sections").eq("project_id", project);
+  if (error || !audiences) finish(project, "settings", "Could not read the audiences.", true);
+  const checked = new Set(data.getAll("view").map(String)); // "<audienceId>:<module>"
+  for (const audience of audiences) {
+    const keep = (audience.sections as string[]).filter(section => !(bookSections as readonly string[]).includes(section));
+    const next = [...keep, ...bookSections.filter(section => checked.has(`${audience.id}:${section}`))];
+    if (next.length === audience.sections.length && next.every(section => audience.sections.includes(section))) continue;
+    const { error: updateError } = await db.from("production_book_audiences").update({ sections: next }).eq("project_id", project).eq("id", audience.id);
+    if (updateError) finish(project, "settings", "Could not save who sees each section.", true);
+  }
+  finish(project, "settings", "Saved who sees each section.");
+}
