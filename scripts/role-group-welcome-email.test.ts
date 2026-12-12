@@ -12,7 +12,7 @@ test("places an automatically supplied profile block before the signature", () =
     roleGroup: "cast",
     profileAccessUrl: "https://example.com/profile",
   });
-  assert.ok(result.indexOf("Complete Your Production Profile") < result.indexOf("Best,"));
+  assert.ok(result.indexOf("Step 1: Update your Production Profile") < result.indexOf("Best,"));
   assert.match(result, /Siena Theatre/);
   assert.match(result, /background:#164c3c/);
 });
