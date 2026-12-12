@@ -8,7 +8,7 @@ type Tone = "green" | "gold" | "red" | "none";
 export type DayCall = { id: string; who: string; start: string; end: string; notes: string };
 export type PanelDay = {
   id: string; eventId: string | null; windowId: string | null; date: string; title: string; start: string; end: string;
-  tone?: Tone; status?: string; canceled?: boolean; people: ConflictPerson[]; calls: DayCall[]; noConflictData?: boolean;
+  tone?: Tone; status?: string; canceled?: boolean; draft?: boolean; people: ConflictPerson[]; calls: DayCall[]; noConflictData?: boolean;
 };
 type Choices = {
   roleGroups: string[]; departments: string[]; audiences: Array<{ id: string; name: string }>;
@@ -20,7 +20,7 @@ const groupLabel = (key: string) => key.replaceAll("_", " ").replace(/^./, lette
 
 export function ScheduleWorkspace({ days, choices, zone, projectId, openDay, actions }: {
   days: PanelDay[]; choices: Choices; zone: string; projectId: string; openDay?: string;
-  actions: { save: Action; update: Action; remove: Action };
+  actions: { save: Action; update: Action; remove: Action; deleteDraft: Action };
 }) {
   const [selected, setSelected] = useState<string | null>(openDay ?? null);
   useEffect(() => {
@@ -46,7 +46,7 @@ export function OpenDayButton({ id, children }: { id: string; children: React.Re
 }
 
 function DayPanel({ day, choices, projectId, actions, onClose }: {
-  day: PanelDay; choices: Choices; projectId: string; actions: { save: Action; update: Action; remove: Action }; onClose: () => void;
+  day: PanelDay; choices: Choices; projectId: string; actions: { save: Action; update: Action; remove: Action; deleteDraft: Action }; onClose: () => void;
 }) {
   const [targets, setTargets] = useState<string[]>([]);
   const ref = useRef<HTMLElement>(null);
@@ -90,6 +90,11 @@ function DayPanel({ day, choices, projectId, actions, onClose }: {
               </form>
             </details>
           </li>)}</ul>}
+        {day.draft && <form action={actions.deleteDraft} className="day-delete"
+          onSubmit={event => { if (!window.confirm("Delete this draft event and any calls on it? It was never published. Your production schedule is not changed.")) event.preventDefault(); }}>
+          <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="eventId" value={day.eventId ?? ""}/>
+          <button className="secondary" type="submit">Delete this draft event</button>
+          <p className="muted">Removes this day’s event and its calls. The day stays on your production schedule.</p></form>}
       </section> : <p className="muted">This day is on your production schedule. Adding the first call creates it as a draft. Nothing is shown to anyone until you publish it.</p>}
       <form action={actions.save} className="stacked-form day-panel-form">
         <h3>Add a call</h3>

@@ -502,3 +502,17 @@ export async function saveModuleVisibilityAction(data: FormData) {
   }
   finish(project, "settings", "Saved who sees each section.");
 }
+
+// Removes an event that was never published (for example a test day). Published events must be canceled
+// instead so participants see that they are off. The Setup production schedule is not touched.
+export async function deleteDraftEventAction(data: FormData) {
+  const { project, db } = await context(data, "manage_schedule", "schedule");
+  const eventId = uuid.parse(field(data, "eventId"));
+  const { data: detail } = await db.from("production_schedule_details").select("publication_status,published_at")
+    .eq("project_id", project).eq("calendar_item_id", eventId).maybeSingle();
+  if (!detail) backToDay(project, null, "That event could not be found.", true);
+  if (detail.publication_status !== "draft" || detail.published_at) backToDay(project, eventId, "Only an event that was never published can be deleted. Cancel a published event instead.", true);
+  const { data: removed, error } = await db.from("calendar_items").delete().eq("project_id", project).eq("id", eventId).select("id");
+  if (error || !removed?.length) backToDay(project, eventId, "The event could not be deleted. It may have records attached, such as attendance. Cancel it instead.", true);
+  backToDay(project, null, "Draft event deleted. Your production schedule was not changed.");
+}

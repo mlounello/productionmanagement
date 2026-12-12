@@ -22,7 +22,7 @@ import type { ConflictPerson } from "@/lib/production-call-targets";
 import { summarizeDay, dayToneColors, type DaySummary } from "@/lib/production-day-status";
 import { scheduleCategoryLabels, type ConflictCalendarSnapshot, type ConflictWindowSnapshot, type ScheduleCategory } from "@/lib/rehearsal-conflicts";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { saveModuleVisibilityAction, saveDayCallsAction, updateDayCallAction, removeDayCallAction, addMeetingActionItem, applyBookPresetAction, applySchedulePatternAction, changeBookPermissionAction, completeMeetingActionItem, saveAudienceAction, saveAudienceMembersAction, saveBookAttendanceAction, saveBookPresetAction, saveBookReportConfigurationAction, saveContactSharingAction, saveMeetingAction, saveReportChoicesAction, saveScheduleAction, saveSchedulePatternAction, setBookEmailUpdatesAction } from "./actions";
+import { deleteDraftEventAction, saveModuleVisibilityAction, saveDayCallsAction, updateDayCallAction, removeDayCallAction, addMeetingActionItem, applyBookPresetAction, applySchedulePatternAction, changeBookPermissionAction, completeMeetingActionItem, saveAudienceAction, saveAudienceMembersAction, saveBookAttendanceAction, saveBookPresetAction, saveBookReportConfigurationAction, saveContactSharingAction, saveMeetingAction, saveReportChoicesAction, saveScheduleAction, saveSchedulePatternAction, setBookEmailUpdatesAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 const tabs = ["schedule", "meetings", "attendance", "notices", "settings"] as const;
@@ -389,7 +389,7 @@ export default async function OperationsPage({ params, searchParams }: {
     if (match) usedPlanKeys.add(match.key);
     const summary = match ? daySummaries.get(match.key) : undefined;
     panelDays.push({id:event.id,eventId:event.id,windowId:match ? match.key.split(":")[0] : null,date:local.slice(0,10),title:event.title,
-      start:local.slice(11,16),end:(endLocal||local).slice(11,16),tone:summary?.tone,status:summary?.label,canceled:event.publication_status==="canceled",
+      start:local.slice(11,16),end:(endLocal||local).slice(11,16),tone:summary?.tone,status:summary?.label,canceled:event.publication_status==="canceled",draft:event.publication_status==="draft",
       people:match ? dayPeople.get(match.key) ?? [] : [],calls:callsByEvent.get(event.id) ?? [],noConflictData:!match});
   }
   for (const day of upcomingPlan) {
@@ -428,7 +428,7 @@ export default async function OperationsPage({ params, searchParams }: {
     <FeedbackBanner error={query.error} success={query.success}/>
     {settings.data?.email_updates_enabled && tab !== "notices" && <PendingChangesBanner projectId={projectId} summary={await loadPendingChanges(projectId)}/>}
     {tab === "schedule" && <ScheduleWorkspace days={panelDays} choices={callChoices} zone={zone} projectId={projectId} openDay={query.day}
-      actions={{save:saveDayCallsAction,update:updateDayCallAction,remove:removeDayCallAction}}/>}
+      actions={{save:saveDayCallsAction,update:updateDayCallAction,remove:removeDayCallAction,deleteDraft:deleteDraftEventAction}}/>}
     {tab === "schedule" && <section className="panel" id="production-schedule-days">
       <div className="section-heading"><div><p className="eyebrow">From your production schedule</p><h2>Rehearsals and show dates you already set up</h2>
         <p className="muted">This list comes straight from Schedule &amp; Conflicts. Change dates there, not here. Press “Add calls” to choose who is called on a day. Nothing is shown to participants until you publish it.</p></div>
