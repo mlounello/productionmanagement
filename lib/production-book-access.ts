@@ -87,7 +87,7 @@ async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>,
   // An event with calls is shown only to people those calls are for (so a Cast-only call is not shown to Crew).
   const callsByEvent = new Map<string, NonNullable<typeof calls>>();
   for (const call of calls ?? []) callsByEvent.set(call.calendar_item_id, [...(callsByEvent.get(call.calendar_item_id) ?? []), call]);
-  const visibleEvents = eventCandidates.filter(e => eventVisibleThroughCalls(callsByEvent.get(e.calendar_item_id) ?? [], canSeeCall));
+  const visibleEvents = eventCandidates.filter(e => eventVisibleThroughCalls(callsByEvent.get(e.calendar_item_id) ?? [], canSeeCall, (e.audience_ids ?? []).length > 0));
   const eventIds=new Set(visibleEvents.map(e=>e.calendar_item_id));
   const matchingCalls=(calls??[]).filter(c=>eventIds.has(c.calendar_item_id) && canSeeCall(c));
   const scopedCalls = link.person_id ? primaryCalls(matchingCalls) : matchingCalls;

@@ -1,5 +1,8 @@
-// An event that has calls is shown only to people (or groups) that at least one call is for.
-// An event with no calls at all is shown to its audience as usual.
-export function eventVisibleThroughCalls<T>(callsForEvent: readonly T[], canSeeCall: (call: T) => boolean) {
-  return callsForEvent.length === 0 || callsForEvent.some(canSeeCall);
+// Who sees an event in the Book:
+// - It has calls: only people (or groups) at least one call is for.
+// - No calls, but an audience was chosen on the event: that audience (handled by the caller's audience filter).
+// - No calls and no audience: nobody. An empty audience never means "everyone".
+export function eventVisibleThroughCalls<T>(callsForEvent: readonly T[], canSeeCall: (call: T) => boolean, hasEventAudience = false) {
+  if (callsForEvent.length === 0) return hasEventAudience;
+  return callsForEvent.some(canSeeCall);
 }
