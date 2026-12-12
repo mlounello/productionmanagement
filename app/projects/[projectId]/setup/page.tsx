@@ -6,13 +6,14 @@ import { loadProjectReadiness, type ReadinessSection } from "@/lib/project-readi
 import { ProjectReadinessChecklist } from "@/components/project-readiness-checklist";
 import { FeedbackBanner } from "@/components/ui/feedback-banner";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { activateProductionBookAction } from "../production-book/actions";
 import { completeProjectSetupAction, goToProjectSetupStepAction, saveProjectWorkflowAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
 const stepOrder = ["workflow", "roles", "onboarding", "communications", "integrations", "review"] as const;
 type Step = typeof stepOrder[number];
-const stepLabels: Record<Step, string> = { workflow: "1. Workflow", roles: "2. Roles", onboarding: "3. Onboarding", communications: "4. Communications", integrations: "5. Integrations", review: "6. Review" };
+const stepLabels: Record<Step, string> = { workflow: "1. Workflow", roles: "2. Roles", onboarding: "3. Onboarding", communications: "4. Communications", integrations: "5. Integrations & Book", review: "6. Review" };
 const groups = [
   ["cast", "Cast"], ["creative_team", "Creative Team"], ["directorial_team", "Directorial Team"], ["production_team", "Production Team"], ["stage_management", "Stage Management"],
   ["administrative", "Administrative"], ["front_of_house", "Front of House"], ["music_band", "Band"], ["crew", "Crew"],
@@ -37,7 +38,7 @@ export default async function ProjectSetupPage({ params, searchParams }: { param
   const query = await searchParams;
   const supabase = await createSupabaseServerClient();
   const [{ data: project }, { data: saved }, { data: roles }, { count: guestArtistCount }] = await Promise.all([
-    supabase.from("projects").select("id,title,project_type,starts_on,ends_on").eq("id", projectId).maybeSingle(),
+    supabase.from("projects").select("id,title,project_type,starts_on,ends_on,production_book_enabled").eq("id", projectId).maybeSingle(),
     supabase.from("project_setup_preferences").select("*").eq("project_id", projectId).maybeSingle(),
     supabase.from("project_roles").select("id,role_group").eq("project_id", projectId),
     supabase.from("role_assignments").select("id", { count: "exact", head: true }).eq("project_id", projectId).eq("is_guest_artist", true).not("status", "in", "(declined,withdrawn)")
@@ -75,7 +76,19 @@ export default async function ProjectSetupPage({ params, searchParams }: { param
 
     {requestedStep === "communications" ? <><SetupSection section={section("email")}/>{(preferences.uses_google_groups || preferences.uses_propared || preferences.uses_role_acceptance) ? <SetupSection section={section("groups")}/> : null}<div className="panel"><p className="muted">Email templates are reusable. Each role group can choose its own role-acceptance and welcome defaults.</p><div className="top-actions"><Link className="button secondary" href="/settings/email-templates">Open template library</Link><Link className="button" href={`/projects/${projectId}/google-groups`}>Configure role groups</Link></div></div><StepButtons projectId={projectId} previous="onboarding" next="integrations"/></> : null}
 
-    {requestedStep === "integrations" ? <><SetupSection section={section("integrations")}/>{preferences.uses_auditions ? <section className="panel"><div className="section-heading"><div><h2>Audition and technical-interest intake</h2><p className="muted">Build public forms after the project foundation is ready. Submissions create or securely connect people profiles.</p></div><Link className="button" href={`/projects/${projectId}/auditions`}>Configure auditions</Link></div></section> : null}<StepButtons projectId={projectId} previous="communications" next="review"/></> : null}
+    {requestedStep === "integrations" ? <><SetupSection section={section("integrations")}/><section className="panel workspace-section" id="setup-production-book">
+      <div className="section-heading"><div><p className="eyebrow">Production Book</p><h2>Set up the Production Book</h2>
+        <p className="muted">The Production Book is where cast and crew find their calls, schedule, announcements, and links. It fills itself from accepted roles and from the dates you enter under Schedule &amp; Conflicts.</p></div></div>
+      {project.production_book_enabled ? <>
+        <p role="status">The Production Book is turned on for this production.</p>
+        <ol className="book-checklist-list">
+          <li className="todo"><span className="book-checklist-mark" aria-hidden="true">1</span><div><strong>Enter your rehearsal and show dates</strong><p className="muted">Weekly rehearsals, tech, dress, performances, and blocked dates. The Book’s calendar reads these, so you only enter them once.</p></div><Link className="button secondary compact" href={`/projects/${projectId}/conflicts`}>Schedule &amp; Conflicts</Link></li>
+          <li className="todo"><span className="book-checklist-mark" aria-hidden="true">2</span><div><strong>Choose what participants see</strong><p className="muted">Turn sections on or off, use outside links instead, or copy the setup from a previous production.</p></div><Link className="button secondary compact" href={`/projects/${projectId}/production-book/manage/settings`}>Book settings</Link></li>
+          <li className="todo"><span className="book-checklist-mark" aria-hidden="true">3</span><div><strong>Follow the Book checklist</strong><p className="muted">It shows what is done, what is left, and who can see what before you send anything.</p></div><Link className="button compact" href={`/projects/${projectId}/production-book`}>Open the Book</Link></li>
+        </ol></> :
+      <><p className="muted">Turning it on creates the Book and default audience groups from your roles. Nothing is sent to anyone.</p>
+        <form action={activateProductionBookAction}><input type="hidden" name="projectId" value={projectId}/><button type="submit">Turn on the Production Book</button></form></>}
+    </section>{preferences.uses_auditions ? <section className="panel"><div className="section-heading"><div><h2>Audition and technical-interest intake</h2><p className="muted">Build public forms after the project foundation is ready. Submissions create or securely connect people profiles.</p></div><Link className="button" href={`/projects/${projectId}/auditions`}>Configure auditions</Link></div></section> : null}<StepButtons projectId={projectId} previous="communications" next="review"/></> : null}
 
     {requestedStep === "review" ? <><ProjectReadinessChecklist readiness={reviewReadiness} projectId={projectId}/><section className="panel workspace-section"><div className="section-heading"><div><p className="eyebrow">Final Review</p><h2>{reviewReadiness.attention ? `${reviewReadiness.attention} item${reviewReadiness.attention === 1 ? "" : "s"} still need attention` : "All required checks are ready"}</h2><p className="muted">You may finish initial setup with warnings. The same live checklist stays on Overview and will continue to catch configuration changes.</p></div></div><div className="setup-step-actions"><form action={goToProjectSetupStepAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="nextStep" value="integrations"/><button className="button secondary" type="submit">Back</button></form><form action={completeProjectSetupAction}><input type="hidden" name="projectId" value={projectId}/><button type="submit">{reviewReadiness.attention ? "Finish setup with warnings" : "Finish project setup"}</button></form></div></section></> : null}
   </div>;

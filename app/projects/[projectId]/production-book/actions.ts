@@ -14,7 +14,9 @@ import { productionBookTemplateVersion } from "@/lib/production-book-template";
 import { performanceTimingTotals, productionReportFields, reportDepartments, reportFollowUps } from "@/lib/production-report-fields";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { isStaffBookMaterial } from "@/lib/production-book-visibility";
+import { missingGroupAudiences } from "@/lib/production-book-audience-sync";
 import { bookSections } from "@/lib/production-operations";
+import { isModuleMode, legacyModules } from "@/lib/production-book-modules";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const uuid = z.string().uuid();
@@ -94,12 +96,37 @@ export async function saveBookSettingsAction(formData: FormData) {
 export async function saveBookModulesAction(formData: FormData) {
   const user = await requireUser();
   const projectId = uuid.parse(formData.get("projectId"));
-  const modules = z.array(z.enum(bookSections)).max(bookSections.length).parse(formData.getAll("module"));
   const supabase = await manager(projectId);
+  const modes = legacyModules.flatMap(module => {
+    const mode = formData.get(`mode:${module}`);
+    return isModuleMode(mode) ? [[module, mode] as const] : [];
+  });
+  if (modes.length) {
+    // Four-way modes: the database function keeps the older on/off list in step.
+    for (const [module, mode] of modes) {
+      const {error} = await supabase.rpc("set_book_module_mode", {target_project:projectId, target_module:module, new_mode:mode});
+      if (error) redirect(bookSectionPath(projectId, "settings", "Could not save participant modules.", true));
+    }
+    revalidatePath(bookSectionPath(projectId, "settings"));
+    redirect(bookSectionPath(projectId, "settings", "Participant modules saved."));
+  }
+  const modules = z.array(z.enum(bookSections)).max(bookSections.length).parse(formData.getAll("module"));
   const { error } = await supabase.from("production_book_settings").upsert({
     project_id: projectId, participant_modules: [...new Set(modules)], updated_by: user.id,
   }, { onConflict: "project_id" });
   redirect(bookSectionPath(projectId, "settings", error ? "Could not save participant modules." : "Participant modules saved.", Boolean(error)));
+}
+
+export async function setAutoCallSheetsAction(formData: FormData) {
+  const projectId = uuid.parse(formData.get("projectId"));
+  const supabase = await manager(projectId, "publish");
+  const enable = formData.get("enable") === "on";
+  const days = z.coerce.number().int().min(1).max(7).catch(1).parse(formData.get("horizonDays"));
+  const { error } = await supabase.rpc("set_book_auto_call_sheets", { target_project: projectId, enable_auto: enable, horizon_days: days });
+  revalidatePath(bookSectionPath(projectId, "calls"));
+  redirect(bookSectionPath(projectId, "calls", error
+    ? (error.code === "23514" ? "Turn on Production Book email updates before enabling automatic call sheets." : "Could not save the automatic call sheet setting.")
+    : enable ? "Automatic call sheets are on for this production." : "Automatic call sheets are off.", Boolean(error)));
 }
 
 export async function createResourceAction(formData: FormData) {
@@ -118,7 +145,9 @@ export async function createResourceAction(formData: FormData) {
   const supabase = await manager(parsed.data.projectId, "manage_resources");
   const {projectId,id,name,url,description,category,audienceIds,personIds,department,order} = parsed.data;
   const resource = {name,url,description,category,audience_ids:audienceIds,person_ids:personIds,department,
-    sort_order:order,active:!id || formData.get("active")==="on",staff_only:formData.get("staffOnly")==="on" || isStaffBookMaterial(name,category)};
+    sort_order:order,active:!id || formData.get("active")==="on",staff_only:formData.get("staffOnly")==="on" || isStaffBookMaterial(name,category),
+    // Only sent when the form offered the field, i.e. once the module-mode database update exists.
+    ...(formData.has("module") ? {module:z.enum(legacyModules).nullable().catch(null).parse(formData.get("module") || null)} : {})};
   const result = id
     ? await supabase.from("production_book_resources").update(resource).eq("project_id",projectId).eq("id",id).select("id").maybeSingle()
     : await supabase.from("production_book_resources").insert({ project_id: projectId, ...resource, created_by: user.id }).select("id").single();
@@ -553,4 +582,74 @@ export async function revokeAccessLinkAction(formData: FormData) {
   if (error) redirect(bookSectionPath(projectId, "access", error.message, true));
   revalidatePath(bookSectionPath(projectId, "access"));
   redirect(bookSectionPath(projectId, "access", "Access link revoked."));
+}
+
+export async function addMissingGroupAudiencesAction(formData: FormData) {
+  await requireUser();
+  const projectId = uuid.parse(String(formData.get("projectId") ?? ""));
+  const supabase = await manager(projectId, "manage_audiences");
+  const [{ data: roles, error: roleError }, { data: audiences, error: audienceError }] = await Promise.all([
+    supabase.from("project_roles").select("role_group").eq("project_id", projectId),
+    supabase.from("production_book_audiences").select("slug,role_groups").eq("project_id", projectId),
+  ]);
+  if (roleError || audienceError) redirect(bookSectionPath(projectId, "access", "Could not check this production’s groups. Nothing was changed.", true));
+  const rows = missingGroupAudiences((roles ?? []).map(role => role.role_group), audiences ?? []);
+  if (!rows.length) redirect(bookSectionPath(projectId, "access", "Every production group already has an audience."));
+  const { error } = await supabase.from("production_book_audiences").insert(rows.map(row => ({ ...row, project_id: projectId })));
+  if (error) redirect(bookSectionPath(projectId, "access", "Could not add the audiences. Nothing was changed.", true));
+  revalidatePath(bookSectionPath(projectId, "access"));
+  redirect(bookSectionPath(projectId, "access", `Added ${rows.length === 1 ? "an audience" : `${rows.length} audiences`}: ${rows.map(row => row.name).join(", ")}.`));
+}
+
+// Starts this Book from another production the person also manages. Copies only configuration:
+// never people, links, resources, schedule, announcements, reports, or on/off email switches.
+export async function copyBookSettingsAction(formData: FormData) {
+  const user = await requireUser();
+  const projectId = uuid.parse(formData.get("projectId"));
+  const sourceId = uuid.safeParse(formData.get("sourceId"));
+  const copyModules = formData.get("copyModules") === "on", copyReports = formData.get("copyReports") === "on", copyAudiences = formData.get("copyAudiences") === "on";
+  const back = (message: string, error = false) => redirect(bookSectionPath(projectId, "settings", message, error));
+  if (!sourceId.success || sourceId.data === projectId || formData.get("confirmCopy") !== "on" || !(copyModules || copyReports || copyAudiences)) {
+    back("Choose a production, what to copy, and confirm.", true);
+  }
+  const source = sourceId.data!;
+  const supabase = await manager(projectId);
+  const { data: canReadSource } = await supabase.rpc("has_production_book_permission", { target_project_id: source, requested: "manage_book" });
+  if (!canReadSource) back("You can only copy from a production whose Book you manage.", true);
+  const { data: from } = await supabase.from("production_book_settings")
+    .select("participant_modules,report_types,report_defaults,report_departments,default_contact_visibility").eq("project_id", source).maybeSingle();
+  if (!from) back("That production has no Book settings to copy.", true);
+  const settings: Record<string, unknown> = { project_id: projectId, updated_by: user.id };
+  const copied: string[] = [];
+  if (copyModules && from!.participant_modules) { settings.participant_modules = from!.participant_modules; copied.push("modules"); }
+  if (copyReports) {
+    for (const key of ["report_types", "report_defaults", "report_departments", "default_contact_visibility"] as const) {
+      if (from![key] !== null && from![key] !== undefined) settings[key] = from![key];
+    }
+    copied.push("report settings");
+  }
+  if (Object.keys(settings).length > 2) {
+    const { error } = await supabase.from("production_book_settings").upsert(settings, { onConflict: "project_id" });
+    if (error) back("Could not copy the settings.", true);
+  }
+  if (copyModules) {
+    // Four-way module modes exist only after the module-modes migration; skip quietly if absent.
+    const modes = await supabase.from("production_book_module_settings").select("module,mode").eq("project_id", source);
+    if (!modes.error) for (const row of modes.data ?? []) await supabase.rpc("set_book_module_mode", { target_project: projectId, target_module: row.module, new_mode: row.mode });
+  }
+  if (copyAudiences) {
+    const [mine, theirs] = await Promise.all([
+      supabase.from("production_book_audiences").select("slug").eq("project_id", projectId),
+      supabase.from("production_book_audiences").select("slug,name,description,sections,role_groups,departments,sort_order,active").eq("project_id", source),
+    ]);
+    const have = new Set((mine.data ?? []).map(row => row.slug));
+    const missing = (theirs.data ?? []).filter(row => !have.has(row.slug)).map(row => ({ ...row, project_id: projectId }));
+    if (missing.length) {
+      const { error } = await supabase.from("production_book_audiences").insert(missing);
+      if (error) back("Settings were copied, but the audiences could not be.", true);
+    }
+    copied.push(`${missing.length} audience${missing.length === 1 ? "" : "s"}`);
+  }
+  revalidatePath(bookSectionPath(projectId, "settings"));
+  back(`Copied ${copied.join(", ")}. Nothing about people, links, schedules, or email was copied.`);
 }

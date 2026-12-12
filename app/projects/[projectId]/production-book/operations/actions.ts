@@ -11,6 +11,11 @@ import { productionBookTemplate, productionBookTemplateVersion } from "@/lib/pro
 import { bookReportDefaults } from "@/lib/production-report-fields";
 import { bookEditorPermissions, bookReportTypes, bookSections, eventDates } from "@/lib/production-operations";
 import { productionSchedulePattern } from "@/lib/production-schedule-pattern";
+import { needsConflictAcknowledgement, reportedConflicts, type BookCallReview } from "@/lib/production-call-review";
+import { productionDateTime } from "@/lib/production-operations";
+import { occurrenceHasEvent, scheduleOccurrences, type ScheduleWindow } from "@/lib/production-schedule-occurrences";
+import { parseCallTargets } from "@/lib/production-call-targets";
+import { scheduleCategoryLabels, type ScheduleCategory } from "@/lib/rehearsal-conflicts";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
 const uuid = z.string().uuid();
@@ -42,7 +47,7 @@ export async function saveScheduleAction(data: FormData) {
     material: z.string().max(2000), audiences: z.array(uuid).max(50),
   }).safeParse({
     id: field(data,"eventId") || undefined, title: field(data,"title"), date: field(data,"date"),
-    start: field(data,"start"), end: field(data,"end"), endDays: field(data,"endDays") || 0,
+    start: data.get("allDay")==="on" ? "00:00" : field(data,"start"), end: data.get("allDay")==="on" ? "23:59" : field(data,"end"), endDays: data.get("allDay")==="on" ? 0 : (field(data,"endDays") || 0),
     pattern: field(data,"pattern") || "once", count: field(data,"count") || 1, location: field(data,"location"),
     eventType: field(data,"eventType"), status: field(data,"status"), objectives: field(data,"objectives"),
     material: field(data,"material"), audiences: data.getAll("audienceId"),
@@ -50,6 +55,20 @@ export async function saveScheduleAction(data: FormData) {
   if (!input.success) finish(project,"schedule","Enter a title, date, valid times, and up to 52 occurrences.",true);
   const { id, date, pattern, count, ...payload } = input.data;
   const target = field(data,"operation") === "duplicate" ? undefined : id;
+  let wasPublished = false;
+  let conflictCount = 0;
+  const zone = (await db.from("projects").select("production_timezone").eq("id",project).maybeSingle()).data?.production_timezone ?? "America/New_York";
+  if (target && payload.status === "published") {
+    const before = await db.from("production_schedule_details").select("publication_status").eq("project_id",project).eq("calendar_item_id",target).maybeSingle();
+    wasPublished = before.data?.publication_status === "published";
+    const review = await db.rpc("book_schedule_call_review",{target_project:project,target_event:target});
+    conflictCount = review.data ? reportedConflicts(review.data as BookCallReview, iso=>productionDateTime(iso,zone)).length : 0;
+    // Speed bump on first publication only. Once acknowledged, publishing always proceeds.
+    if (needsConflictAcknowledgement({wasPublished,publishing:true,conflictCount,acknowledged:data.get("acknowledgeConflicts")==="on"})) {
+      const search = new URLSearchParams({tab:"schedule",reviewEvent:target,error:`${conflictCount} ${conflictCount===1?"person has":"people have"} a reported conflict. Review them below, then tick "I have reviewed any reported conflicts" and publish again.`});
+      redirect(`/projects/${project}/production-book/operations?${search}#call-review`);
+    }
+  }
   const dates = eventDates(date, target ? "once" : pattern,count);
   const { error } = await db.rpc("save_book_events", {
     target_project: project, target_event: target ?? null, payload, local_dates: dates,
@@ -92,15 +111,23 @@ export async function saveAudienceAction(data: FormData) {
   const { project, db } = await context(data,"manage_audiences","settings");
   const input = z.object({
     id: uuid.optional(), name: z.string().min(1).max(120),
-    slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80),
+    slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80).optional(),
     groups: z.array(z.string().regex(/^[a-z0-9_]+$/).max(80)).max(50),
     departments: z.array(z.string().min(1).max(120)).max(50),
     sections: z.array(z.enum(bookSections)).max(bookSections.length),
-  }).safeParse({ id: field(data,"audienceId") || undefined, name: field(data,"name"), slug: field(data,"slug"),
-    groups: field(data,"roleGroups").split(",").map(value => value.trim()).filter(Boolean),
-    departments: field(data,"departments").split(",").map(value=>value.trim()).filter(Boolean), sections: data.getAll("section") });
-  if (!input.success) finish(project,"settings","Check the audience name, slug, and role group names.",true);
-  const { id, name, slug, groups, departments, sections } = input.data;
+  }).safeParse({ id: field(data,"audienceId") || undefined, name: field(data,"name"), slug: field(data,"slug") || undefined,
+    groups: data.getAll("roleGroup").map(value => String(value)), departments: data.getAll("department").map(value => String(value)), sections: data.getAll("section") });
+  if (!input.success) finish(project,"settings","Check the audience name and address ending.",true);
+  const { id, name, groups, departments, sections } = input.data;
+  let slug = input.data.slug;
+  if (!slug) {
+    // Make the address ending from the name, adding -2, -3 … if another audience already uses it.
+    const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 70) || "group";
+    const { data: taken } = await db.from("production_book_audiences").select("slug").eq("project_id", project);
+    const used = new Set((taken ?? []).map(row => row.slug));
+    slug = base;
+    for (let n = 2; used.has(slug); n += 1) slug = `${base}-${n}`;
+  }
   const row = { name, slug, role_groups: groups, departments, sections, active: field(data,"active") === "on" };
   const result = id
     ? await db.from("production_book_audiences").update(row).eq("project_id", project).eq("id",id).select("id").maybeSingle()
@@ -228,20 +255,21 @@ export async function saveBookReportConfigurationAction(data: FormData) {
 
 export async function changeBookPermissionAction(data: FormData) {
   const { project, db, user } = await context(data,"manage_book","settings");
-  const input = z.object({userId:uuid,permission:z.enum(bookEditorPermissions),intent:z.enum(["grant","revoke"])}).safeParse({
-    userId:field(data,"userId"),permission:field(data,"permission"),intent:field(data,"intent"),
+  const permissionValues = data.getAll("permission").map(value => String(value)).filter(Boolean);
+  const input = z.object({userId:uuid,permissions:z.array(z.enum(bookEditorPermissions)).min(1).max(6),intent:z.enum(["grant","revoke"])}).safeParse({
+    userId:field(data,"userId"),permissions:permissionValues,intent:field(data,"intent"),
   });
   if (!input.success) finish(project,"settings","Choose a project member and a permission.",true);
-  const {userId,permission,intent} = input.data;
+  const {userId,permissions,intent} = input.data;
   if (intent === "grant") {
     const {data:member} = await db.from("project_memberships").select("user_id").eq("project_id",project).eq("user_id",userId).eq("active",true).limit(1).maybeSingle();
     if (!member) finish(project,"settings","Add this user as an active project member before assigning Production Book access.",true);
   }
   const result = intent === "grant"
-    ? await db.from("production_book_permissions").upsert({project_id:project,user_id:userId,permission,granted_by:user.id},{onConflict:"project_id,user_id,permission",ignoreDuplicates:true})
-    : await db.from("production_book_permissions").delete().eq("project_id",project).eq("user_id",userId).eq("permission",permission);
+    ? await db.from("production_book_permissions").upsert(permissions.map(permission => ({project_id:project,user_id:userId,permission,granted_by:user.id})),{onConflict:"project_id,user_id,permission",ignoreDuplicates:true})
+    : await db.from("production_book_permissions").delete().eq("project_id",project).eq("user_id",userId).in("permission",permissions);
   if (result.error) finish(project,"settings","Could not change this Production Book permission.",true);
-  finish(project,"settings",intent === "grant" ? "Production Book permission granted." : "Explicit Production Book permission removed.");
+  finish(project,"settings",intent === "grant" ? "Editor added." : "Editor removed.");
 }
 
 export async function saveBookPresetAction(data: FormData) {
@@ -285,6 +313,8 @@ export async function applyBookPresetAction(data: FormData) {
 
 export async function setBookEmailUpdatesAction(data: FormData) {
   const {project,db} = await context(data,"manage_book","settings");
+  // Automatic call sheets need email on. Switch them off first so turning email off cannot fail on that rule.
+  if (field(data,"enabled") !== "on") await db.from("production_book_settings").update({auto_call_sheet_since:null}).eq("project_id",project);
   const {error} = await db.rpc("set_book_email_preferences",{
     target_project:project,enable_email:field(data,"enabled") === "on",enable_automatic:field(data,"automaticReminders") === "on",
   });
@@ -295,7 +325,7 @@ export async function setBookEmailUpdatesAction(data: FormData) {
 export async function saveBookAttendanceAction(data: FormData) {
   const {project,db,user} = await context(data,"manage_reports","attendance");
   const event = uuid.safeParse(field(data,"eventId"));
-  const allowed = z.enum(["unmarked","present","late","excused","absent","released_early"]);
+  const allowed = z.enum(["unmarked","present","late","excused","absent","conflict","released_early"]);
   if (!event.success) finish(project,"attendance","Choose a production event.",true);
   const entries = [...data.entries()].filter(([key,value])=>key.startsWith("attendance:") && value !== "");
   if (!entries.length || entries.length > 500) finish(project,"attendance","Choose at least one attendance status.",true);
@@ -307,9 +337,17 @@ export async function saveBookAttendanceAction(data: FormData) {
     project_id:project,calendar_item_id:event.data,person_id:row.personId,status:row.status,
     recorded_by:user.id,recorded_at:new Date().toISOString(),
   }));
-  const {error} = await db.from("production_attendance").upsert(rows,{onConflict:"calendar_item_id,person_id"});
+  // "Conflict" is saved separately: until migration 202612120300 is applied the database rejects it, and that
+  // must never lose the other marks on the sheet.
+  const usual = rows.filter(row=>row.status!=="conflict");
+  const conflictRows = rows.filter(row=>row.status==="conflict");
+  const {error} = usual.length ? await db.from("production_attendance").upsert(usual,{onConflict:"calendar_item_id,person_id"}) : {error:null};
+  const conflictResult = conflictRows.length && !error ? await db.from("production_attendance").upsert(conflictRows,{onConflict:"calendar_item_id,person_id"}) : {error:null};
+  const message = error ? "Attendance could not be saved for this event."
+    : conflictResult.error ? (conflictResult.error.code==="23514" ? "Saved, except \"Conflict\" marks: that status needs a pending database update. Use Excused absence for now." : "Saved, except the \"Conflict\" marks, which could not be saved.")
+    : "Attendance saved.";
   const search = new URLSearchParams({tab:"attendance",meetingEvent:event.data,
-    [error ? "error" : "success"]:error ? "Attendance could not be saved for this event." : "Attendance saved."});
+    [error || conflictResult.error ? "error" : "success"]:message});
   redirect(`/projects/${project}/production-book/operations?${search}`);
 }
 
@@ -344,4 +382,176 @@ export async function queueBookNoticeAction(data: FormData) {
     }
   }
   finish(project,"notices",`${processed} queued or previously delivered. ${recipients.length-processed} skipped or could not queue.`,processed===0);
+}
+
+// ---- Calls, made from the calendar's day panel -------------------------------------------
+
+function backToDay(project: string, eventId: string | null, message: string, error = false): never {
+  const search = new URLSearchParams({ tab: "schedule", [error ? "error" : "success"]: message });
+  if (eventId) search.set("day", eventId);
+  redirect(`/projects/${project}/production-book/operations?${search}`);
+}
+
+// Creates the draft Book event for a production-schedule day (reading, never editing, the
+// schedule tables). The day is re-derived on the server, never trusted from the form.
+async function ensureDayEvent(db: Awaited<ReturnType<typeof createSupabaseServerClient>>, project: string, windowId: string, date: string) {
+  const [windowResult, calendarResult, projectResult, eventResult] = await Promise.all([
+    db.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,active,schedule_category,location,applies_to").eq("project_id", project).eq("id", windowId).eq("active", true).limit(1),
+    db.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id", project).limit(1),
+    db.from("projects").select("production_timezone").eq("id", project).limit(1),
+    db.from("calendar_items").select("id,starts_at").eq("project_id", project).not("starts_at", "is", null),
+  ]);
+  const zone = projectResult.data?.[0]?.production_timezone ?? "America/New_York";
+  const window = (windowResult.data?.[0] ?? null) as ScheduleWindow | null;
+  const occurrence = window ? scheduleOccurrences([window], calendarResult.data?.[0] ?? null).find(item => item.date === date) : undefined;
+  if (!occurrence) backToDay(project, null, "That day is no longer in the production schedule. Reload the page and try again.", true);
+  const existing = (eventResult.data ?? []).find(row => productionDateTime(row.starts_at, zone).slice(0, 16) === `${occurrence.date}T${occurrence.start}`);
+  if (existing) return { eventId: existing.id as string, zone, occurrence };
+  const label = scheduleCategoryLabels[occurrence.category as ScheduleCategory] ?? "Rehearsal";
+  const { data: ids, error } = await db.rpc("save_book_events", {
+    target_project: project, target_event: null, local_dates: [occurrence.date],
+    payload: { title: occurrence.title, start: occurrence.start, end: occurrence.end, endDays: 0, location: occurrence.location,
+      eventType: label, status: "draft", objectives: "", material: "", audiences: [] },
+  });
+  const eventId = (ids as string[] | null)?.[0];
+  if (error || !eventId) backToDay(project, null, error?.message ?? "The day could not be added.", true);
+  return { eventId, zone, occurrence };
+}
+
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+export async function saveDayCallsAction(data: FormData) {
+  const { project, db, user } = await context(data, "manage_calls", "schedule");
+  const input = z.object({
+    eventId: uuid.optional(), windowId: uuid.optional(), date: z.string().date().optional(),
+    start: clockTime, end: clockTime, notes: z.string().max(1000),
+  }).safeParse({
+    eventId: field(data, "eventId") || undefined, windowId: field(data, "windowId") || undefined, date: field(data, "date") || undefined,
+    start: field(data, "start"), end: field(data, "end"), notes: field(data, "notes"),
+  });
+  const known = field(data, "eventId") || null;
+  if (!input.success) backToDay(project, known, "Enter a start and end time for the call.", true);
+  const targets = parseCallTargets(data.getAll("target").map(String));
+  if (!targets.length) backToDay(project, known, "Choose who is called.", true);
+  if (input.data.end <= input.data.start) backToDay(project, known, "The call must end after it starts.", true);
+  let eventId = input.data.eventId ?? null, zone = "America/New_York", date = input.data.date ?? "";
+  if (!eventId) {
+    if (!input.data.windowId || !input.data.date) backToDay(project, null, "Choose a day first.", true);
+    const created = await ensureDayEvent(db, project, input.data.windowId, input.data.date);
+    eventId = created.eventId; zone = created.zone; date = created.occurrence.date;
+  } else {
+    const [item, projectRow] = await Promise.all([
+      db.from("calendar_items").select("starts_at").eq("project_id", project).eq("id", eventId).maybeSingle(),
+      db.from("projects").select("production_timezone").eq("id", project).limit(1),
+    ]);
+    if (!item.data?.starts_at) backToDay(project, null, "That event could not be found.", true);
+    zone = projectRow.data?.[0]?.production_timezone ?? zone;
+    date = productionDateTime(item.data.starts_at, zone).slice(0, 10);
+  }
+  const [from, to] = await Promise.all([
+    db.rpc("book_local_timestamp", { target_project: project, local_value: `${date}T${input.data.start}` }),
+    db.rpc("book_local_timestamp", { target_project: project, local_value: `${date}T${input.data.end}` }),
+  ]);
+  if (from.error || !from.data || to.error || !to.data) backToDay(project, eventId, "Check the call times.", true);
+  const { error } = await db.from("production_event_calls").insert(targets.map(target => ({
+    project_id: project, calendar_item_id: eventId, target_type: target.type, target_id: target.id, target_key: target.key,
+    call_at: from.data, release_at: to.data, notes: input.data.notes, created_by: user.id,
+  })));
+  if (error) backToDay(project, eventId, error.message, true);
+  backToDay(project, eventId, `Added ${targets.length} call${targets.length === 1 ? "" : "s"}. They stay private until you publish the event.`);
+}
+
+export async function updateDayCallAction(data: FormData) {
+  const { project, db } = await context(data, "manage_calls", "schedule");
+  const eventId = uuid.parse(field(data, "eventId"));
+  const callId = uuid.parse(field(data, "callId"));
+  const input = z.object({ start: clockTime, end: clockTime, notes: z.string().max(1000) })
+    .safeParse({ start: field(data, "start"), end: field(data, "end"), notes: field(data, "notes") });
+  if (!input.success) backToDay(project, eventId, "Enter a start and end time for the call.", true);
+  if (input.data.end <= input.data.start) backToDay(project, eventId, "The call must end after it starts.", true);
+  const [call, projectRow] = await Promise.all([
+    db.from("production_event_calls").select("call_at").eq("project_id", project).eq("calendar_item_id", eventId).eq("id", callId).maybeSingle(),
+    db.from("projects").select("production_timezone").eq("id", project).limit(1),
+  ]);
+  if (!call.data) backToDay(project, eventId, "That call could not be found.", true);
+  const date = productionDateTime(call.data.call_at, projectRow.data?.[0]?.production_timezone ?? "America/New_York").slice(0, 10);
+  const [from, to] = await Promise.all([
+    db.rpc("book_local_timestamp", { target_project: project, local_value: `${date}T${input.data.start}` }),
+    db.rpc("book_local_timestamp", { target_project: project, local_value: `${date}T${input.data.end}` }),
+  ]);
+  if (from.error || !from.data || to.error || !to.data) backToDay(project, eventId, "Check the call times.", true);
+  const { error } = await db.from("production_event_calls").update({ call_at: from.data, release_at: to.data, notes: input.data.notes })
+    .eq("project_id", project).eq("calendar_item_id", eventId).eq("id", callId);
+  if (error) backToDay(project, eventId, error.message, true);
+  backToDay(project, eventId, "Call updated.");
+}
+
+export async function removeDayCallAction(data: FormData) {
+  const { project, db } = await context(data, "manage_calls", "schedule");
+  const eventId = uuid.parse(field(data, "eventId"));
+  const callId = uuid.parse(field(data, "callId"));
+  const { data: removed, error } = await db.from("production_event_calls").delete().eq("project_id", project)
+    .eq("calendar_item_id", eventId).eq("id", callId).select("id");
+  if (error || !removed?.length) backToDay(project, eventId, error?.message ?? "The call could not be removed.", true);
+  backToDay(project, eventId, "Call removed. Call sheets that were already published keep their saved copy.");
+}
+
+// "Who sees each section": the same per-audience section lists the Audience editor uses, shown by section.
+export async function saveModuleVisibilityAction(data: FormData) {
+  const { project, db } = await context(data, "manage_audiences", "settings");
+  const { data: audiences, error } = await db.from("production_book_audiences").select("id,sections").eq("project_id", project);
+  if (error || !audiences) finish(project, "settings", "Could not read the audiences.", true);
+  const checked = new Set(data.getAll("view").map(String)); // "<audienceId>:<module>"
+  for (const audience of audiences) {
+    const keep = (audience.sections as string[]).filter(section => !(bookSections as readonly string[]).includes(section));
+    const next = [...keep, ...bookSections.filter(section => checked.has(`${audience.id}:${section}`))];
+    if (next.length === audience.sections.length && next.every(section => audience.sections.includes(section))) continue;
+    const { error: updateError } = await db.from("production_book_audiences").update({ sections: next }).eq("project_id", project).eq("id", audience.id);
+    if (updateError) finish(project, "settings", "Could not save who sees each section.", true);
+  }
+  finish(project, "settings", "Saved who sees each section.");
+}
+
+// Removes an event that was never published (for example a test day). Published events must be canceled
+// instead so participants see that they are off. The Setup production schedule is not touched.
+export async function deleteDraftEventAction(data: FormData) {
+  const { project, db } = await context(data, "manage_schedule", "schedule");
+  const eventId = uuid.parse(field(data, "eventId"));
+  const { data: detail } = await db.from("production_schedule_details").select("publication_status,published_at")
+    .eq("project_id", project).eq("calendar_item_id", eventId).maybeSingle();
+  if (!detail) backToDay(project, null, "That event could not be found.", true);
+  if (detail.publication_status !== "draft" || detail.published_at) backToDay(project, eventId, "Only an event that was never published can be deleted. Cancel a published event instead.", true);
+  const { data: removed, error } = await db.from("calendar_items").delete().eq("project_id", project).eq("id", eventId).select("id");
+  if (error || !removed?.length) backToDay(project, eventId, "The event could not be deleted. It may have records attached, such as attendance. Cancel it instead.", true);
+  backToDay(project, null, "Draft event deleted. Your production schedule was not changed.");
+}
+
+// Publishes a draft event from the day panel. Same rules as the full event form: publish permission,
+// and a one-time "I have reviewed reported conflicts" step when called people have conflicts.
+export async function publishDayEventAction(data: FormData) {
+  const { project, db } = await context(data, "manage_schedule", "schedule");
+  const eventId = uuid.parse(field(data, "eventId"));
+  const [itemResult, detailResult, projectRow] = await Promise.all([
+    db.from("calendar_items").select("title,starts_at,ends_at,location").eq("project_id", project).eq("id", eventId).maybeSingle(),
+    db.from("production_schedule_details").select("publication_status,event_type,rehearsal_objectives,material,audience_ids").eq("project_id", project).eq("calendar_item_id", eventId).maybeSingle(),
+    db.from("projects").select("production_timezone").eq("id", project).limit(1),
+  ]);
+  const item = itemResult.data, detail = detailResult.data;
+  if (!item?.starts_at || !detail) backToDay(project, null, "That event could not be found.", true);
+  if (detail.publication_status !== "draft") backToDay(project, eventId, "This event is already published or canceled.", true);
+  const zone = projectRow.data?.[0]?.production_timezone ?? "America/New_York";
+  const startLocal = productionDateTime(item.starts_at, zone), endLocal = productionDateTime(item.ends_at ?? item.starts_at, zone);
+  const review = await db.rpc("book_schedule_call_review", { target_project: project, target_event: eventId });
+  const conflictCount = review.data ? reportedConflicts(review.data as BookCallReview, iso => productionDateTime(iso, zone)).length : 0;
+  if (needsConflictAcknowledgement({ wasPublished: false, publishing: true, conflictCount, acknowledged: data.get("acknowledgeConflicts") === "on" })) {
+    backToDay(project, eventId, `${conflictCount} ${conflictCount === 1 ? "person has" : "people have"} a reported conflict. Review them, tick “I have reviewed any reported conflicts,” and publish again.`, true);
+  }
+  const dayShift = Math.round((Date.parse(`${endLocal.slice(0, 10)}T12:00:00Z`) - Date.parse(`${startLocal.slice(0, 10)}T12:00:00Z`)) / 86400000);
+  const { error } = await db.rpc("save_book_events", {
+    target_project: project, target_event: eventId, local_dates: [startLocal.slice(0, 10)],
+    payload: { title: item.title, start: startLocal.slice(11, 16), end: endLocal.slice(11, 16), endDays: Math.max(0, Math.min(14, dayShift)),
+      location: item.location ?? "", eventType: detail.event_type, status: "published", objectives: detail.rehearsal_objectives ?? "", material: detail.material ?? "", audiences: detail.audience_ids ?? [] },
+  });
+  if (error) backToDay(project, eventId, error.message, true);
+  backToDay(project, eventId, "Published. Participants can now see it in their Book. Nothing was emailed.");
 }

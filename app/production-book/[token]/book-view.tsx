@@ -4,7 +4,13 @@ import { notFound } from "next/navigation";
 import { PrintButton } from "@/components/print-button";
 import { ProductionBookDirectory } from "@/components/production-book-directory";
 import { loadProductionBookAccess } from "@/lib/production-book-access";
-import { acknowledgeFromMyBookAction } from "./actions";
+import { showsModuleLinks, showsNativeContent } from "@/lib/production-book-modules";
+
+/** Staff preview: the already-loaded, already-authorized data plus how to build in-preview links. No credential exists. */
+export type BookPreview = { data: NonNullable<Awaited<ReturnType<typeof loadProductionBookAccess>>>; href: (page: string) => string };
+import { isAllDay } from "@/lib/production-all-day";
+import { DeviceControls } from "@/components/device-controls";
+import { acknowledgeFromMyBookAction, forgetThisDeviceAction } from "./actions";
 
 type CalendarEvent = { id: string; title: string; starts_at: string; ends_at: string | null; location: string; status: string };
 type Person = { id:string; display_name:string };
@@ -12,16 +18,31 @@ const dateOnly = (value: string | null) => value ? new Intl.DateTimeFormat("en-U
   month: "long", day: "numeric", year: "numeric", timeZone: "UTC",
 }).format(new Date(`${value}T00:00:00Z`)) : "TBD";
 
-export async function ParticipantBookView({token,view="home",ack}: {token:string;view?:string;ack?:string}) {
-  const data = await loadProductionBookAccess(token);
+export async function ParticipantBookView({token="",view="home",ack,preview}: {token?:string;view?:string;ack?:string;preview?:BookPreview}) {
+  const data = preview ? preview.data : await loadProductionBookAccess(token);
+  const live = !preview;
   if (!data || data.link.scope_type === "calendar") notFound();
-  const { project, settings, sections, directory, personAssignments, resources, announcements, events, calls, callSheets, participantActions } = data;
+  const { project, settings, sections, directory, personAssignments, resources, events, calls, participantActions, moduleLinks, moduleModes } = data;
+  // "Use outside links" hides native content for that section; its links are listed in its place.
+  const announcements = showsNativeContent(moduleModes.announcements) ? data.announcements : [];
+  const callSheets = showsNativeContent(moduleModes["call-sheets"]) ? data.callSheets : [];
+  const nativeSchedule = showsNativeContent(moduleModes.schedule);
+  const linksFor = (module: string) => showsModuleLinks(moduleModes[module]) ? moduleLinks.filter(link => link.module === module) : [];
+  const renderLinks = (module: string) => linksFor(module).length > 0 && <section className="participant-book-section">
+    <h2>Links for this section</h2><div className="resource-grid">
+      {linksFor(module).map(resource=><a key={resource.id} href={resource.url} target="_blank" rel="noreferrer">
+        <span>{resource.category}</span><strong>{resource.name}</strong><p>{resource.description}</p><small>Opens another site ↗</small>
+      </a>)}
+    </div></section>;
   const time = new Intl.DateTimeFormat("en-US", {
     weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: project.production_timezone,
   });
+  const dayOnly = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: project.production_timezone });
+  const eventWhen = (event: { starts_at: string; ends_at: string | null }) =>
+    isAllDay(event.starts_at, event.ends_at, project.production_timezone) ? `${dayOnly.format(new Date(event.starts_at))} · All day` : dateTime(event.starts_at);
   const dateTime = (value: string | null) => value ? time.format(new Date(value)) : "TBD";
   const participant = personAssignments[0]?.people as unknown as Person | null;
-  const sorted = events.flatMap(detail => {
+  const sorted = (nativeSchedule ? events : []).flatMap(detail => {
     const event = detail.calendar_items as unknown as CalendarEvent | null;
     return event?.starts_at ? [{ detail, event }] : [];
   }).sort((a,b) => a.event.starts_at.localeCompare(b.event.starts_at));
@@ -30,19 +51,19 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
     const event = byEvent.get(call.calendar_item_id)?.event;
     return event && Date.parse(event.ends_at || event.starts_at) >= Date.now() - 2 * 60 * 60 * 1000;
   });
-  const base = `/production-book/${token}`;
+  const base = preview ? "" : `/production-book/${token}`;
   const pages = [
     {id:"home",label:"Home",enabled:true},
     {id:"my-calls",label:"My Calls",enabled:Boolean(participant) && sections.has("schedule") && myCalls.length>0,description:"Find your report time"},
-    {id:"schedule",label:"Schedule",enabled:sections.has("schedule") && sorted.length>0,description:"See rehearsals and performances"},
-    {id:"updates",label:"Updates",enabled:announcements.length>0 || participantActions.length>0 || Boolean(participant && ack),description:"Read announcements and action items"},
-    {id:"call-sheets",label:"Call Sheets",enabled:callSheets.length>0,description:"Open the published calls for the day"},
+    {id:"schedule",label:"Schedule",enabled:sections.has("schedule") && (sorted.length>0 || linksFor("schedule").length>0),description:"See rehearsals and performances"},
+    {id:"updates",label:"Updates",enabled:announcements.length>0 || linksFor("announcements").length>0 || participantActions.length>0 || Boolean(participant && ack),description:"Read announcements and action items"},
+    {id:"call-sheets",label:"Call Sheets",enabled:callSheets.length>0 || linksFor("call-sheets").length>0,description:"Open the published calls for the day"},
     {id:"resources",label:"Resources",enabled:resources.length>0,description:"Find scripts, forms, and links"},
     {id:"company",label:"Face Sheet",enabled:directory.length>0,description:"Find people and contact details"},
   ].filter(page=>page.enabled);
   const current = pages.find(page=>page.id===view);
   if (!current) notFound();
-  const href = (page:string) => page === "home" ? base : `${base}/${page}`;
+  const href = (page:string) => preview ? preview.href(page) : page === "home" ? base : `${base}/${page}`;
   const isCanceled = (item: typeof sorted[number]) =>
     item.detail.publication_status === "canceled" || item.event.status === "cancelled";
   const nextCall = myCalls.find(call=>{
@@ -59,13 +80,13 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
           const canceled = detail.publication_status === "canceled" || event.status === "cancelled";
           const eventCalls = calls.filter(call=>call.calendar_item_id===event.id);
           return <article key={event.id} className={canceled ? "canceled" : undefined}>
-            <div><time>{dateTime(event.starts_at)}</time><h3>{event.title}</h3><p>{event.location || "Location TBD"}</p></div>
+            <div><time>{eventWhen(event)}</time><h3>{event.title}</h3><p>{event.location || "Location TBD"}</p></div>
             <div>
               {canceled && <strong className="danger-text">Canceled</strong>}
               {detail.rehearsal_objectives && <p><strong>Objective:</strong> {detail.rehearsal_objectives}</p>}
               {detail.material && <p><strong>Material:</strong> {detail.material}</p>}
               {eventCalls.length > 0 && <ul>{eventCalls.map(call=><li key={call.id}>{dateTime(call.call_at)} report time</li>)}</ul>}
-              <a href={`/production-book/${token}/calendar.ics?event=${event.id}`}>Add this event</a>
+              {live && <a href={`/production-book/${token}/calendar.ics?event=${event.id}`}>Add this event</a>}
             </div>
           </article>;
         })}</div>;
@@ -77,10 +98,10 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
             <strong>{action.title}</strong>{action.due_at && <span>Due {dateTime(action.due_at)}</span>}
             <div className="top-actions">
               {pages.some(page=>page.id===target) && (view==="home" || target!=="updates") && <a className="button secondary" href={href(target)}>Open {target==="call-sheets" ? "call sheets" : target}</a>}
-              <form action={acknowledgeFromMyBookAction}>
+              {live ? <form action={acknowledgeFromMyBookAction}>
                 <input type="hidden" name="token" value={token}/><input type="hidden" name="requestId" value={action.request_id}/>
                 <button aria-label={`Acknowledge ${action.title}`}>I’ve read this</button>
-              </form>
+              </form> : <button type="button" disabled>I’ve read this (not available in preview)</button>}
             </div>
           </li>;
         })}</ul>
@@ -92,7 +113,7 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
     <header className={`participant-book-hero ${view === "home" ? "book-home-hero" : "book-inner-hero"}`}>
       {view === "home" && project.poster_image_url && <Image unoptimized src={project.poster_image_url} alt="" width={160} height={160}/>}
       <div><p className="eyebrow">Production Book</p><h1>{view === "home" ? project.title : current.label}</h1>
-        {view !== "home" ? <a className="book-project-link" href={base}>{project.title}</a>
+        {view !== "home" ? <a className="book-project-link" href={href("home")}>{project.title}</a>
           : participant?.display_name && <p className="participant-greeting">Hi, {participant.display_name}</p>}
         {view === "home" && sections.has("overview") && (settings?.overview || settings?.venue_details || project.starts_on || project.ends_on) && project.venue && <p>{project.venue}</p>}
       </div>
@@ -115,7 +136,7 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
             <p className="eyebrow">{participant ? "Your next call" : "Next on the schedule"}</p>
             {next && (!participant || nextCall) ? <>
               <h2>{next.event.title}</h2>
-              <p><strong>{participant ? "Report" : "Starts"} {dateTime(nextCall?.call_at ?? next.event.starts_at)}</strong></p>
+              <p><strong>{participant && nextCall ? "Report" : nextCall ? "Report" : isAllDay(next.event.starts_at, next.event.ends_at, project.production_timezone) ? "" : "Starts"} {nextCall ? dateTime(nextCall.call_at) : eventWhen(next.event)}</strong></p>
               <p>{next.event.location || "Location to be announced"}</p>
               {nextCall?.notes && <p className="book-prose">{nextCall.notes}</p>}
             </> : <><h2>{participant ? "No upcoming calls" : "No upcoming events"}</h2>
@@ -123,8 +144,8 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
             <a className="button" href={href(participant && myCalls.length ? "my-calls" : "schedule")}>{participant && myCalls.length ? "Open My Calls" : "Open the schedule"}</a>
           </section>}
           {contact && <section className="book-help-card">
-            <h2>Need help?</h2><p>If you’re running late, can’t attend, or aren’t sure where to go, tell the production team.</p>
-            <a className="button secondary" href={`mailto:${contact}`}>Email the production team</a>
+            <h2>Need help?</h2><p>If you’re running late, can’t attend, or aren’t sure where to go, tell the production manager.</p>
+            <a className="button secondary" href={`mailto:${contact}`}>Email the production manager</a>
           </section>}
         </div>}
         {pendingActionsPanel}
@@ -154,19 +175,22 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
         })}</div> : <p className="muted">You have no upcoming calls.</p>}
       </section>}
       {view === "schedule" && <section id="schedule" className="participant-book-section">
-        <h2>Production schedule</h2><p className="muted">Times shown in {project.production_timezone}.</p>
-        <p><a className="button secondary" href={`/production-book/${token}/calendar.ics`}>Calendar feed</a></p>
-        <small>Copy the feed URL into your calendar app. Refresh timing depends on the app.</small>
-        {upcoming.length ? renderSchedule(upcoming) : <p>No upcoming events are published.</p>}
-        {past.length>0 && <details className="assignment-card">
+        <h2>Production schedule</h2>{nativeSchedule && <p className="muted">Times shown in {project.production_timezone}.</p>}
+        {nativeSchedule && (live ? <><p><a className="button secondary" href={`/production-book/${token}/calendar.ics`}>Calendar feed</a></p>
+        <small>Copy the feed URL into your calendar app. Refresh timing depends on the app.</small></>
+        : <small>Participants see a personal calendar feed here. Feeds are not shown in preview.</small>)}
+        {nativeSchedule && (upcoming.length ? renderSchedule(upcoming) : <p>No upcoming events are published.</p>)}
+        {nativeSchedule && past.length>0 && <details className="assignment-card">
           <summary>Past events ({past.length})</summary>{renderSchedule(past)}
         </details>}
       </section>}
+      {view === "schedule" && renderLinks("schedule")}
       {view === "updates" && announcements.length>0 && <section id="announcements" className="participant-book-section">
         <h2>Announcements</h2>{announcements.length ? <div className="announcement-grid">
           {announcements.map(item=><article key={item.id} className={item.pinned ? "pinned" : undefined}><h3>{item.title}</h3><p>{item.body}</p><small>{dateTime(item.published_at)}</small></article>)}
         </div> : <p className="muted">No current announcements.</p>}
       </section>}
+      {view === "updates" && renderLinks("announcements")}
       {view === "call-sheets" && <section id="call-sheets" className="participant-book-section">
         <h2>Daily call sheets</h2><p className="muted">Each revision records the calls at publication. Check the live schedule for changes.</p>
         {callSheets.map(sheet=><details className="assignment-card" key={sheet.id}>
@@ -183,15 +207,16 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
             {sheet.announcements.map(item=><div key={item.id}><strong>{item.title}</strong><p className="book-prose">{item.body}</p></div>)}
           </>}
           {sheet.resources.length>0 && <ul>{sheet.resources.map(resource=><li key={resource.id}><a href={resource.url} target="_blank" rel="noreferrer">{resource.name}</a></li>)}</ul>}
-          {contact && <p><a href={`mailto:${contact}`}>Contact the production team</a></p>}
-          <p><a href={`/production-book/${token}/download.pdf?sheet=${sheet.id}`}>Download revision PDF</a></p>
+          {contact && <p><a href={`mailto:${contact}`}>Contact the production manager</a></p>}
+          {live && <p><a href={`/production-book/${token}/download.pdf?sheet=${sheet.id}`}>Download revision PDF</a></p>}
         </details>)}
-        {!callSheets.length && <p className="muted">No daily call sheets have been published.</p>}
+        {!callSheets.length && !linksFor("call-sheets").length && <p className="muted">No daily call sheets have been published.</p>}
       </section>}
+      {view === "call-sheets" && renderLinks("call-sheets")}
       {view === "resources" && <section id="resources" className="participant-book-section">
         <h2>Links and materials</h2>{!resources.length && <p>No resources have been published yet.</p>}<div className="resource-grid">
           {resources.map(resource=><a key={resource.id} href={resource.url} target="_blank" rel="noreferrer">
-            <span>{resource.category}</span><strong>{resource.name}</strong><p>{resource.description}</p>
+            <span>{resource.category}</span><strong>{resource.name}</strong><p>{resource.description}</p><small>Opens another site ↗</small>
           </a>)}
         </div>
       </section>}
@@ -200,10 +225,11 @@ export async function ParticipantBookView({token,view="home",ack}: {token:string
         {directory.length ? <ProductionBookDirectory entries={directory}/> : <p>Company members will appear here after accepting their roles.</p>}
       </section>}
       {view !== "home" && <div className="book-document-actions"><PrintButton label="Print this page"/>
-        <a href={`${base}/download.pdf`}>Download Production Book PDF</a></div>}
+        {live && <a href={`${base}/download.pdf`}>Download Production Book PDF</a>}</div>}
     </div>
     <footer className="participant-book-footer"><strong>{project.title}</strong>
-      {contact && <a href={`mailto:${contact}`}>Email the production team</a>}
+      {live && data.link.scope_type === "person" && <DeviceControls token={token} forget={forgetThisDeviceAction}/>}
+      {contact && <a href={`mailto:${contact}`}>Email the production manager</a>}
     </footer>
   </div>;
 }

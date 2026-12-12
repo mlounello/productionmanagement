@@ -1,16 +1,18 @@
 import { z } from "zod";
 
+// "conflict" needs migration 202612120300; until it is applied the database refuses to store it.
 export const attendanceStatusLabels = {
   present: "Present",
   late: "Late",
-  excused: "Excused",
-  absent: "Absent",
+  excused: "Excused absence",
+  absent: "Unexcused absence",
+  conflict: "Conflict",
   released_early: "Released early",
 } as const;
 
 const entry = z.object({
   name: z.string().trim().min(1),
-  status: z.enum(["present", "late", "excused", "absent", "released_early"]),
+  status: z.enum(["present", "late", "excused", "absent", "conflict", "released_early"]),
 });
 
 export const reportAttendanceSnapshot = z.object({

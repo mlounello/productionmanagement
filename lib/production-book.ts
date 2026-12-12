@@ -35,7 +35,7 @@ export function productionBookEventUid(projectId: string, eventId: string) {
 export function buildProductionBookIcs(input: {
   projectId: string;
   title: string;
-  events: Array<{ id: string; title: string; starts_at: string; ends_at: string | null; location: string; description: string; status: string; updated_at?: string; revision?: number }>;
+  events: Array<{ id: string; title: string; starts_at: string; ends_at: string | null; location: string; description: string; status: string; updated_at?: string; revision?: number; all_day_start?: string; all_day_end?: string }>;
 }) {
   const lines = [
     "BEGIN:VCALENDAR",
@@ -51,8 +51,8 @@ export function buildProductionBookIcs(input: {
       `UID:${productionBookEventUid(input.projectId, event.id)}`,
       `DTSTAMP:${icsTimestamp(event.updated_at ?? event.starts_at)}`,
       `SEQUENCE:${event.revision ?? 0}`,
-      `DTSTART:${icsTimestamp(event.starts_at)}`,
-      `DTEND:${icsTimestamp(event.ends_at ?? event.starts_at)}`,
+      event.all_day_start && event.all_day_end ? `DTSTART;VALUE=DATE:${event.all_day_start.replaceAll("-", "")}` : `DTSTART:${icsTimestamp(event.starts_at)}`,
+      event.all_day_start && event.all_day_end ? `DTEND;VALUE=DATE:${event.all_day_end.replaceAll("-", "")}` : `DTEND:${icsTimestamp(event.ends_at ?? event.starts_at)}`,
       `SUMMARY:${escapeIcs(event.title)}`,
       `LOCATION:${escapeIcs(event.location ?? "")}`,
       `DESCRIPTION:${escapeIcs(event.description ?? "")}`,

@@ -34,8 +34,8 @@ export function removeProparedWelcomeLinks(html: string) {
 function profileAccessBlock(url: string) {
   const safeUrl = escapeHtml(url);
   return `<div style="margin:30px 0 24px;padding:24px;background:#f1f7f4;border-left:4px solid #0b6b4f;border-radius:8px">
-    <h2 style="margin:0 0 12px;color:#173b31;font-family:Arial,Helvetica,sans-serif;font-size:22px;line-height:1.3">Complete Your Production Profile</h2>
-    <p style="margin:0 0 16px;color:#344a43;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.65">Review your contact information, add a reusable headshot, and prepare your show-specific biography for Playbill.</p>
+    <h2 style="margin:0 0 12px;color:#173b31;font-family:Arial,Helvetica,sans-serif;font-size:22px;line-height:1.3">Step 1: Update your Production Profile</h2>
+    <p style="margin:0 0 16px;color:#344a43;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.65">Please don’t stop at the Production Book. Review your contact information, add a headshot, and write your show-specific biography. The Playbill and the cast and crew face sheet are built from your profile, so anything missing is left out.</p>
     <p style="margin:0 0 16px"><a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="display:inline-block;background:#0b6b4f;color:#ffffff;padding:12px 18px;border-radius:6px;text-decoration:none;font-family:Arial,Helvetica,sans-serif;font-size:16px;font-weight:700">Open My Production Profile</a></p>
     <p style="margin:0;color:#52665f;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.55">This private link is already connected to the email address where this message was delivered. No account setup or email re-entry is required, and the link should not be shared.</p>
   </div>`;
@@ -74,10 +74,10 @@ export function formatRoleGroupWelcomeEmail(input: WelcomeEmailLayoutInput) {
   const completedBody = needsProfileBlock
     ? insertBeforeEmailSignoff(input.bodyHtml, profileAccessBlock(input.profileAccessUrl))
     : input.bodyHtml;
-  const bookBlock = input.productionBookUrl ? `<h2>Your Production Book</h2>
-    <p>Find your schedule, calls, updates, and show resources here.</p>
+  const bookBlock = input.productionBookUrl ? `<h2>Step 2: Open your Production Book</h2>
+    <p>Find your schedule, calls, updates, and show resources here. Check it before every rehearsal.</p>
     <p><a href="${escapeHtml(input.productionBookUrl)}">Open Your Production Book</a></p>
-    <p>Keep your private link to yourself.${input.bookmarkUrl ? ` You can also <a href="${escapeHtml(input.bookmarkUrl)}">bookmark your group’s Book address</a>.` : ""}</p>` : "";
+    <p>Keep your private link to yourself. Once you’ve opened it, finish your profile above if you haven’t yet.${input.bookmarkUrl ? ` You can also <a href="${escapeHtml(input.bookmarkUrl)}">bookmark your group’s Book address</a>.` : ""}</p>` : "";
   const styledBody = styleBodyMarkup(bookBlock ? insertBeforeEmailSignoff(completedBody, bookBlock) : completedBody);
   const safeProject = escapeHtml(input.projectTitle);
   const safeGroup = escapeHtml(title(input.roleGroup));
