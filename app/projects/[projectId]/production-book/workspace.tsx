@@ -9,6 +9,8 @@ import { ProductionReportForm } from "@/components/production-report-form";
 import { ProductionBookCallSheetForm } from "@/components/production-book-call-sheet-form";
 import { ProductionBookResourceForm } from "@/components/production-book-resource-form";
 import { productionBookTemplateVersion } from "@/lib/production-book-template";
+import { missingGroupAudiences } from "@/lib/production-book-audience-sync";
+import { bookChecklist } from "@/lib/production-book-checklist";
 import { bookSections, productionDateTime } from "@/lib/production-operations";
 import { bookGroupName, bookSectionLabels, resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
 import { ProductionDisplayNameFields } from "@/components/production-display-name-fields";
@@ -16,12 +18,16 @@ import { ProductionBookDirectory } from "@/components/production-book-directory"
 import { attendanceStatusLabels, reportAttendanceSnapshot } from "@/lib/production-attendance";
 import { bookReportDefaults, productionReportFields, performanceTimingTotals, reportDepartments, reportFollowUps } from "@/lib/production-report-fields";
 import { FeedbackBanner } from "@/components/ui/feedback-banner";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Hint } from "@/components/ui/hint";
+import { InlineHelp } from "@/components/ui/inline-help";
+import { bookGuides, bookPageHelp } from "@/lib/production-book-help";
 import { requireUser } from "@/lib/auth";
 import { confirmedProductionName, productionRosterName } from "@/lib/production-display-name";
 import { productionBookAudiencePath } from "@/lib/production-book-address";
 import { DISABLE_OUTBOUND_EMAIL, SITE_URL } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import { activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookModulesAction, saveBookResourceTemplateAction, setStaffProductionNameAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
+import { addMissingGroupAudiencesAction, activateProductionBookAction, applyBookResourceTemplateAction, createEventCallAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookModulesAction, saveBookResourceTemplateAction, setStaffProductionNameAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
 
 export type BookWorkspaceQuery = {error?:string;success?:string;draft?:string;page?:string;group?:string;person?:string;department?:string};
 
@@ -132,6 +138,23 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
   const resourceTemplateSchema = z.object({resource:z.object({name:z.string(),url:z.string().url(),description:z.string()})});
   const base = `/projects/${projectId}/production-book`;
   const modules = settings?.participant_modules ?? bookSections;
+  const missingAudiences = canManageBook ? missingGroupAudiences((roles ?? []).map(role=>role.role_group), audienceRows) : [];
+  const checklist = bookChecklist({
+    acceptedPeople: acceptedPeople.length,
+    hasOverview: Boolean(settings?.overview?.trim()), hasContactEmail: Boolean(settings?.contact_email?.trim()),
+    publishedEvents: (details??[]).filter(row=>row.publication_status==="published").length,
+    draftEvents: (details??[]).filter(row=>row.publication_status==="draft").length,
+    publishedEventsWithoutCalls: (details??[]).filter(row=>row.publication_status==="published" && !callsByEvent.get(row.calendar_item_id)?.length).length,
+    activeAccessLinks: (links ?? []).filter(link=>!link.revoked_at && (!link.expires_at || Date.parse(link.expires_at)>Date.now())).length,
+    participantsWithoutConfirmedName: new Set((assignments ?? []).filter(assignment=>assignment.status==="accepted" &&
+      !confirmedProductionName(assignment.people as unknown as {display_name:string}|null)).map(assignment=>assignment.person_id)).size,
+    groupsWithoutAudience: missingGroupAudiences((roles ?? []).map(role=>role.role_group), audienceRows).map(row=>row.name),
+  });
+  const checklistHref = {
+    roles:`/projects/${projectId}/roles`, settings:`/projects/${projectId}/production-book/manage/settings`,
+    operations:`/projects/${projectId}/production-book/operations`, calls:`/projects/${projectId}/production-book/manage/calls`,
+    access:`/projects/${projectId}/production-book/manage/access`, "face-sheet":`/projects/${projectId}/production-book/manage/face-sheet`,
+  } as const;
   const groups = [...new Set(audienceRows.flatMap(audience=>audience.role_groups).concat((roles ?? []).map(role=>role.role_group)))].filter(Boolean).sort();
   const previewPerson = acceptedPeople.find(person=>person.id===query.person);
   const previewGroup = groups.find(group=>group===query.group) ?? groups[0];
@@ -207,15 +230,16 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     </form>
   </details>;
   const pageLinks = [
-    {id:"home",label:"Overview",href:base,description:"Open the production workspace",enabled:true},
-    {id:"calls",label:"Calls & sheets",href:`${base}/manage/calls`,description:"Assign report times and publish daily call sheets",enabled:true},
-    {id:"updates",label:"Updates",href:`${base}/manage/updates`,description:"Post announcements and track acknowledgments",enabled:true},
-    {id:"resources",label:"Resources",href:`${base}/manage/resources`,description:"Manage the links and materials students need",enabled:true},
-    {id:"access",label:"Participant access",href:`${base}/manage/access`,description:"Create and revoke Book links",enabled:true},
-    {id:"face-sheet",label:"Face Sheet",href:`${base}/manage/face-sheet`,description:"See accepted cast and crew by production group",enabled:Boolean(canManageBook)},
-    {id:"reports",label:"Reports",href:`${base}/manage/reports`,description:"Prepare rehearsal and performance reports",enabled:Boolean(canManageReports) && (enabledReportTypes.some(type=>type==="rehearsal" || type==="performance") || view==="reports")},
-    {id:"settings",label:"Book settings",href:`${base}/manage/settings`,description:"Set the overview, contact, and time zone",enabled:true},
-    {id:"activity",label:"Activity",href:`${base}/manage/activity`,description:"Review recent changes to the Book",enabled:Boolean(canManageBook)},
+    {group:"Today",id:"home",label:"Overview",href:base,description:"Open the production workspace",enabled:true},
+    {group:"Plan & tell people",id:"calls",label:"Calls & sheets",href:`${base}/manage/calls`,description:"Assign report times and publish daily call sheets",enabled:true},
+    {group:"Plan & tell people",id:"updates",label:"Updates",href:`${base}/manage/updates`,description:"Post announcements and track acknowledgments",enabled:true},
+    {group:"Plan & tell people",id:"resources",label:"Resources",href:`${base}/manage/resources`,description:"Manage the links and materials students need",enabled:true},
+    {group:"Access & setup",id:"access",label:"Participant access",href:`${base}/manage/access`,description:"Create and revoke Book links",enabled:true},
+    {group:"Records",id:"face-sheet",label:"Face Sheet",href:`${base}/manage/face-sheet`,description:"See accepted cast and crew by production group",enabled:Boolean(canManageBook)},
+    {group:"Records",id:"reports",label:"Reports",href:`${base}/manage/reports`,description:"Prepare rehearsal and performance reports",enabled:Boolean(canManageReports) && (enabledReportTypes.some(type=>type==="rehearsal" || type==="performance") || view==="reports")},
+    {group:"Access & setup",id:"settings",label:"Book settings",href:`${base}/manage/settings`,description:"Set the overview, contact, and time zone",enabled:true},
+    {group:"Access & setup",id:"help",label:"How-to guides",href:`${base}/manage/help`,description:"Step-by-step help for common jobs",enabled:true},
+    {group:"Records",id:"activity",label:"Activity",href:`${base}/manage/activity`,description:"Review recent changes to the Book",enabled:Boolean(canManageBook)},
   ].filter(page=>page.enabled);
   const selected = pageLinks.find(page=>page.id===view);
   if (!selected || (!project.production_book_enabled && view!=="home")) notFound();
@@ -237,8 +261,13 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
       <form action={activateProductionBookAction}><input type="hidden" name="projectId" value={projectId}/><button>Activate for this production</button></form>
     </section> : <>
       <nav className="book-staff-tabs" aria-label="Production Book management">
-        {pageLinks.map(page=><Link key={page.id} href={page.href} aria-current={view===page.id ? "page" : undefined}>{page.label}</Link>)}
+        {["Today","Plan & tell people","Records","Access & setup"].map(group=>{
+          const items = pageLinks.filter(page=>page.group===group);
+          return items.length ? <div key={group} className="book-staff-tab-group"><span>{group}</span>
+            <ul>{items.map(page=><li key={page.id}><Link href={page.href} aria-current={view===page.id ? "page" : undefined}>{page.label}</Link></li>)}</ul></div> : null;
+        })}
       </nav>
+      {bookPageHelp[view] && <InlineHelp title={bookPageHelp[view].title}><ul>{bookPageHelp[view].points.map(point=><li key={point}>{point}</li>)}</ul></InlineHelp>}
       {view==="home" && <>
         <section className="book-status-strip" aria-label="Production Book status">
           <div><strong>Active</strong><span>Production Book</span></div>
@@ -246,17 +275,26 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
           <div><strong>{(details ?? []).filter(event=>event.publication_status==="published").length}</strong><span>published events</span></div>
           <div><strong>{(links ?? []).filter(link=>!link.revoked_at && (!link.expires_at || Date.parse(link.expires_at)>Date.now())).length}</strong><span>active access links</span></div>
         </section>
+        <section className="panel book-checklist" aria-labelledby="book-checklist-heading">
+          <div className="section-heading"><div><h2 id="book-checklist-heading">{checklist.every(item=>item.done) ? "Everything is set up" : `${checklist.filter(item=>!item.done).length} to do before this Book is ready`}</h2>
+            <p className="muted">This list updates as you work. Nothing here is sent to anyone.</p></div></div>
+          <ol className="book-checklist-list">{checklist.map(item=><li key={item.id} className={item.done ? "done" : "todo"}>
+            <span className="book-checklist-mark" aria-hidden="true">{item.done ? "✓" : "○"}</span>
+            <div><strong><span className="sr-only">{item.done ? "Done: " : "To do: "}</span>{item.title}</strong><p className="muted">{item.detail}</p></div>
+            <Link className={item.done ? "button secondary compact" : "button compact"} href={checklistHref[item.to]}>{item.action}</Link>
+          </li>)}</ol>
+        </section>
         <div className="book-shortcuts">
           <Link href={`${base}/operations`}><strong>Schedule & operations</strong><span>Build the calendar and check calls</span><span aria-hidden="true">→</span></Link>
-          {pageLinks.filter(page=>page.id!=="home").map(page=><Link key={page.id} href={page.href}>
-            <strong>{page.label}</strong><span>{page.description}</span><span aria-hidden="true">→</span>
-          </Link>)}
+          <Link href={`${base}/manage/calls`}><strong>Calls & sheets</strong><span>Assign report times and publish daily call sheets</span><span aria-hidden="true">→</span></Link>
+          <Link href={`${base}/manage/updates`}><strong>Updates</strong><span>Post announcements and track acknowledgments</span><span aria-hidden="true">→</span></Link>
+          {canManageBook && <Link href={`${base}/preview`}><strong>Preview the Book</strong><span>See exactly what a group or person sees</span><span aria-hidden="true">→</span></Link>}
           {canManageReports && <Link href={`${base}/show-running`}><strong>Show running</strong><span>Open checklists, cues, and the run log</span><span aria-hidden="true">→</span></Link>}
         </div>
       </>}
       <div className="book-staff-body">
         {view === "settings" && <section className="panel"><div className="section-heading"><div><p className="eyebrow">Configuration</p><h2>Overview</h2></div></div><form action={saveBookSettingsAction} className="stacked-form"><input type="hidden" name="projectId" value={projectId}/><label className="field"><span>Participant-facing overview</span><textarea name="overview" rows={5} defaultValue={settings?.overview??""}/></label><label className="field"><span>Venue and arrival details</span><textarea name="venueDetails" rows={3} defaultValue={settings?.venue_details??""}/></label><div className="form-row"><label className="field"><span>Production contact email</span><input type="email" name="contactEmail" defaultValue={settings?.contact_email??""}/></label><label className="field"><span>Production time zone</span><input value="Eastern time (America/New_York)" readOnly/></label></div><button>Save settings</button></form></section>}
-        {view === "calls" && <section className="panel"><div className="section-heading"><div><p className="eyebrow">Canonical Schedule</p><h2>Publish events and calls</h2><p className="muted">Events come from the existing project calendar. Add multiple call times without duplicating an event.</p></div><Link className="button secondary" href={`/projects/${projectId}/conflicts`}>Availability workspace</Link></div><div className="book-event-list">{(events??[]).map(event=>{const detail=detailsByEvent.get(event.id);return <details key={event.id} className="assignment-card"><summary><div><strong>{event.title}</strong><span>{fmt(event.starts_at)} · {event.location||"Location TBD"}</span></div><span className={`status-badge ${detail?.publication_status??'draft'}`}>{detail?.publication_status??"draft"}</span></summary><form action={publishEventAction} className="stacked-form"><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="eventId" value={event.id}/><div className="form-row"><label className="field"><span>Event type</span><input name="eventType" defaultValue={detail?.event_type??"rehearsal"}/></label><label className="field"><span>Publication</span><select name="status" defaultValue={detail?.publication_status??"draft"}><option value="draft">Draft</option><option value="published">Published</option><option value="canceled">Canceled</option></select></label></div><label className="field"><span>Objectives</span><textarea name="objectives" defaultValue={detail?.rehearsal_objectives??""}/></label><label className="field"><span>Scenes, acts, or material</span><input name="material" defaultValue={detail?.material??""}/></label><fieldset><legend>Visible audiences (none means general)</legend>{audienceRows.map(a=><label className="checkline" key={a.id}><input type="checkbox" name="audienceId" value={a.id} defaultChecked={detail?.audience_ids?.includes(a.id)}/>{a.name}</label>)}</fieldset><button>Save event publication</button></form><hr/><h3>Call times</h3><ul className="compact-list">{(callsByEvent.get(event.id)??[]).map(c=><li key={c.id}><strong>{fmt(c.call_at)}</strong> · {callTargetName(c)}{c.release_at && <span>Release {fmt(c.release_at)}</span>}
+        {view === "calls" && <section className="panel"><div className="section-heading"><div><p className="eyebrow">Canonical Schedule</p><h2>Publish events and calls<Hint term="report time">A report time is when someone has to arrive. One event can have different report times for different groups or people.</Hint></h2><p className="muted">Events come from the existing project calendar. Add multiple call times without duplicating an event.</p></div><Link className="button secondary" href={`/projects/${projectId}/conflicts`}>Availability workspace</Link></div><div className="book-event-list">{!(events??[]).length && <EmptyState title="No events yet" action={<Link className="button" href={`${base}/operations`}>Create the first rehearsal</Link>}>Events come from your schedule. Create a rehearsal there, then come back here to give people report times and publish it.</EmptyState>}{(events??[]).map(event=>{const detail=detailsByEvent.get(event.id);return <details key={event.id} className="assignment-card"><summary><div><strong>{event.title}</strong><span>{fmt(event.starts_at)} · {event.location||"Location TBD"}</span></div><span className={`status-badge ${detail?.publication_status??'draft'}`}>{detail?.publication_status??"draft"}</span></summary><form action={publishEventAction} className="stacked-form"><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="eventId" value={event.id}/><div className="form-row"><label className="field"><span>Event type</span><input name="eventType" defaultValue={detail?.event_type??"rehearsal"}/></label><label className="field"><span>Publication</span><select name="status" defaultValue={detail?.publication_status??"draft"}><option value="draft">Draft</option><option value="published">Published</option><option value="canceled">Canceled</option></select></label></div><label className="field"><span>Objectives</span><textarea name="objectives" defaultValue={detail?.rehearsal_objectives??""}/></label><label className="field"><span>Scenes, acts, or material</span><input name="material" defaultValue={detail?.material??""}/></label><fieldset><legend>Visible audiences (none means general)</legend>{audienceRows.map(a=><label className="checkline" key={a.id}><input type="checkbox" name="audienceId" value={a.id} defaultChecked={detail?.audience_ids?.includes(a.id)}/>{a.name}</label>)}</fieldset><button>Save event publication</button></form><hr/><h3>Call times</h3><ul className="compact-list">{(callsByEvent.get(event.id)??[]).map(c=><li key={c.id}><strong>{fmt(c.call_at)}</strong> · {callTargetName(c)}{c.release_at && <span>Release {fmt(c.release_at)}</span>}
             <form action={removeBookCallAction}><input type="hidden" name="projectId" value={projectId}/>
               <input type="hidden" name="eventId" value={event.id}/><input type="hidden" name="callId" value={c.id}/>
               <button className="compact secondary" aria-label={`Remove call for ${callTargetName(c)} at ${fmt(c.call_at)}`}>Remove call</button>
@@ -382,9 +420,24 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
           </nav>
         </section>}
         {view === "access" && canManageBook && <section className="panel">
-          <div className="section-heading"><div><h2>Access by production group</h2>
+          <div className="section-heading"><div><h2>Access by production group<Hint term="audience">An audience is a group of people who should see the same things, such as Cast or Stage Management. Items you publish can be aimed at one or more audiences.</Hint></h2>
             <p className="muted">Review the modules and published items inherited by a group. Preview an accepted participant to include all their roles, departments, and individual grants.</p></div>
             <Link className="button secondary" href={`${base}/operations?tab=settings#audience-configuration`}>Manage audiences</Link></div>
+          {missingAudiences.length>0 && <div className="callout-panel" role="note">
+            <div><strong>{missingAudiences.map(row=>row.name).join(", ")} {missingAudiences.length===1 ? "has" : "have"} roles in this show but no audience</strong>
+              <p className="muted">People in {missingAudiences.length===1 ? "this group" : "these groups"} currently see only General Production content. Adding an audience lets you target updates, resources and schedules to them. It changes nothing that anyone can see today.</p></div>
+            <form action={addMissingGroupAudiencesAction}><input type="hidden" name="projectId" value={projectId}/><button>Add {missingAudiences.length===1 ? "this audience" : "these audiences"}</button></form>
+          </div>}
+          <div className="callout-panel">
+            <div><strong>See it the way they do</strong>
+              <p className="muted">Open the real participant Book, read-only, for a group or one person. You don’t need to belong to the group, and nothing is sent or saved.</p></div>
+            <div className="top-actions">
+              {previewPerson && <Link className="button" href={`${base}/preview?as=person:${previewPerson.id}`}>Preview as {previewPerson.full_name}</Link>}
+              {!previewPerson && previewGroup && audienceRows.find(audience=>audience.active && audience.role_groups.includes(previewGroup)) &&
+                <Link className="button" href={`${base}/preview?as=audience:${audienceRows.find(audience=>audience.active && audience.role_groups.includes(previewGroup))!.id}`}>Preview as {bookGroupName(previewGroup)}</Link>}
+              <Link className="button secondary" href={`${base}/preview`}>Preview as anyone with the General link</Link>
+            </div>
+          </div>
           <form className="form-row" method="get">
             <label className="field"><span>Production group</span><select name="group" defaultValue={previewGroup}>
               {groups.map(group=><option key={group} value={group}>{bookGroupName(group)}</option>)}</select></label>
@@ -440,7 +493,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
           </form>
           <Link href={`${base}/operations?tab=settings#report-choices`}>Configure staff meeting and report forms</Link>
         </section>}
-        {view === "resources" && <section className="panel"><h2>Production resources</h2>
+        {view === "resources" && <section className="panel"><h2>Production resources</h2>{!(resources??[]).length && <EmptyState title="No resources yet">Add a link to a Google Drive folder, the script, or a form your company needs. Each one can be shown to everyone or only to certain groups.</EmptyState>}
           <details className="assignment-card"><summary>Add a link or material</summary>
             <ProductionBookResourceForm {...resourceFormProps}/>
           </details>
@@ -470,7 +523,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
             })}
           </section>}
         </section>}
-        {view === "updates" && <section className="panel"><h2>Announcements</h2>
+        {view === "updates" && <section className="panel"><h2>Announcements</h2>{!(announcements??[]).length && <EmptyState title="No updates yet">Post a short announcement for your company, such as a schedule change or a reminder. Choose who sees it, then publish.</EmptyState>}
           <details className="assignment-card"><summary>New announcement</summary><ProductionBookAnnouncementForm projectId={projectId} people={people}
             audiences={audienceRows} zone={project.production_timezone} canPublish={Boolean(canPublish)}/></details>
           {(announcements??[]).map(ann=><details className="assignment-card" key={ann.id}><summary><strong>{ann.title}</strong><span>{ann.status}</span></summary>
@@ -478,12 +531,20 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
               : <ProductionBookAnnouncementForm projectId={projectId} ann={ann} people={people} audiences={audienceRows} zone={project.production_timezone} canPublish={Boolean(canPublish)}/>}
           </details>)}
         </section>}
-        {view === "calls" && <section className="panel"><h2>Daily call sheets</h2>
+        {view === "calls" && <section className="panel"><h2>Daily call sheets</h2>{!(bookSheets??[]).length && <EmptyState title="No call sheets yet">A call sheet gathers one day’s events, report times and notes on a single page for your company. Publish some events first, then create one.</EmptyState>}
           <details className="assignment-card"><summary>Create a call sheet</summary><ProductionBookCallSheetForm {...sheetFormProps}/></details>
           {(bookSheets ?? []).map(sheet=><details key={sheet.id} className="assignment-card">
             <summary><strong>{sheet.title}</strong><span>{sheet.sheet_date} · Revision {sheet.revision} · {sheet.status}</span></summary>
             {sheet.status==="draft" ? <ProductionBookCallSheetForm {...sheetFormProps} sheet={sheet}/> : <p className="book-prose">{sheet.notes}</p>}
           </details>)}
+        </section>}
+        {view === "help" && <section className="panel"><h2>How-to guides</h2>
+          <p className="muted">Step-by-step help for the common jobs, written for someone using the Book for the first time.</p>
+          <div className="stacked-form">{bookGuides.map(guide=><details key={guide.id} className="assignment-card" id={guide.id}>
+            <summary><strong>{guide.title}</strong><span>For {guide.who}</span></summary>
+            <p>{guide.summary}</p><ol>{guide.steps.map(step=><li key={step}>{step}</li>)}</ol>
+            {guide.good_to_know && <><h3>Good to know</h3><ul>{guide.good_to_know.map(note=><li key={note}>{note}</li>)}</ul></>}
+          </details>)}</div>
         </section>}
         {view === "activity" && <section className="panel"><h2>Recent activity</h2>
           {activity?.error ? <p role="alert">Could not load activity.</p> : !activity?.data?.length ? <p>No new changes have been recorded.</p>
@@ -503,7 +564,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
             return <li key={audience.id}><strong>{audience.name}</strong><a href={url}>{url}</a></li>;
           })}</ul>
         </section>}
-        {view === "access" && <section className="panel"><h2>Private links and calendar feeds</h2><p className="muted">Credentials are hashed at rest and shown once. Revocation takes effect on the next request.</p><details><summary>Create a manual link</summary><ProductionBookAccessLinkForm projectId={projectId} audiences={audienceRows} people={people}/></details><ul className="compact-list access-link-list">{(links??[]).map(link=><li key={link.id}><div><strong>{link.label}</strong><span>{link.scope_type} · {link.audience_id?audienceName.get(link.audience_id):link.person_id?'individual':'all'} · {link.revoked_at?'revoked':link.expires_at?`expires ${fmt(link.expires_at)}`:'active'}</span></div>{!link.revoked_at?<form action={revokeAccessLinkAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="id" value={link.id}/><button className="danger compact">Revoke</button></form>:null}</li>)}</ul></section>}
+        {view === "access" && <section className="panel"><h2>Private links and calendar feeds<Hint term="private link">A private link opens one person’s Book without a password, so treat it like one. Revoke it and it stops working on the next click.</Hint></h2><p className="muted">Credentials are hashed at rest and shown once. Revocation takes effect on the next request.</p><details><summary>Create a manual link</summary><ProductionBookAccessLinkForm projectId={projectId} audiences={audienceRows} people={people}/></details><ul className="compact-list access-link-list">{(links??[]).map(link=><li key={link.id}><div><strong>{link.label}</strong><span>{link.scope_type} · {link.audience_id?audienceName.get(link.audience_id):link.person_id?'individual':'all'} · {link.revoked_at?'revoked':link.expires_at?`expires ${fmt(link.expires_at)}`:'active'}</span></div>{!link.revoked_at?<form action={revokeAccessLinkAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="id" value={link.id}/><button className="danger compact">Revoke</button></form>:null}</li>)}</ul></section>}
         {view === "updates" && canManageAcknowledgments && <section className="panel" id="acknowledgments"><h2>Schedule acknowledgments</h2>
           <p className="muted">Request acknowledgment with a private link for each person.</p>
           <ProductionBookAcknowledgmentForm projectId={projectId} people={people}

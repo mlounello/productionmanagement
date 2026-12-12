@@ -16,6 +16,15 @@ export async function loadProductionBookAccess(token: string) {
   const { data: rawLink } = await admin.from("production_book_access_links").select("id,project_id,scope_type,audience_id,person_id,expires_at,revoked_at").eq("token_hash",hashProductionBookToken(token)).maybeSingle();
   const link = rawLink as LinkRow|null;
   if (!link || !isUsableAccessLink(link)) return null;
+  return loadLinkData(admin, link, token);
+}
+
+/** Staff preview: same visibility rules as a participant link, but no credential is used, recorded, or acted on. */
+export async function loadProductionBookPreview(link: Omit<LinkRow,"id"|"expires_at"|"revoked_at">) {
+  return loadLinkData(createSupabaseAdminClient(), { ...link, id:"preview", expires_at:null, revoked_at:null }, null);
+}
+
+async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>, link: LinkRow, token: string | null) {
   const [{data:project},{data:settings,error:settingsError},{data:audiences,error:audienceError},{data:assignments,error:assignmentError},{data:explicitAudiences,error:membershipError}] = await Promise.all([
     admin.from("projects").select("id,title,description,venue,starts_on,ends_on,poster_image_url,production_book_enabled,production_timezone").eq("id",link.project_id).maybeSingle(),
     admin.from("production_book_settings").select("overview,venue_details,contact_email,default_contact_visibility,participant_modules").eq("project_id",link.project_id).maybeSingle(),
@@ -48,7 +57,7 @@ export async function loadProductionBookAccess(token: string) {
     sections.has("directory") && link.scope_type !== "calendar"
       ? admin.from("production_book_contact_sharing").select("person_id,share_email,share_phone,audience_ids").eq("project_id",link.project_id)
       : Promise.resolve({data:[]}),
-    link.scope_type === "person" ? admin.rpc("book_pending_participant_actions",{credential_hash:hashProductionBookToken(token)})
+    link.scope_type === "person" && token ? admin.rpc("book_pending_participant_actions",{credential_hash:hashProductionBookToken(token)})
       : Promise.resolve({data:[]}),
   ]);
   const now=Date.now();
@@ -102,7 +111,7 @@ export async function loadProductionBookAccess(token: string) {
       directory.set(key,entry);
     }
   }
-  await admin.from("production_book_access_links").update({last_used_at:new Date().toISOString()}).eq("id",link.id);
+  if (token) await admin.from("production_book_access_links").update({last_used_at:new Date().toISOString()}).eq("id",link.id);
   return {
     link, project, settings, sections, personAssignments, participantActions:(participantActions??[]) as ParticipantAction[],
     directory: [...directory.values()].sort((a,b)=>a.name.localeCompare(b.name)),

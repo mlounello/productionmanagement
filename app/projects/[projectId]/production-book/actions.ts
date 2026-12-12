@@ -14,6 +14,7 @@ import { productionBookTemplateVersion } from "@/lib/production-book-template";
 import { performanceTimingTotals, productionReportFields, reportDepartments, reportFollowUps } from "@/lib/production-report-fields";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { isStaffBookMaterial } from "@/lib/production-book-visibility";
+import { missingGroupAudiences } from "@/lib/production-book-audience-sync";
 import { bookSections } from "@/lib/production-operations";
 import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 
@@ -553,4 +554,21 @@ export async function revokeAccessLinkAction(formData: FormData) {
   if (error) redirect(bookSectionPath(projectId, "access", error.message, true));
   revalidatePath(bookSectionPath(projectId, "access"));
   redirect(bookSectionPath(projectId, "access", "Access link revoked."));
+}
+
+export async function addMissingGroupAudiencesAction(formData: FormData) {
+  await requireUser();
+  const projectId = uuid.parse(String(formData.get("projectId") ?? ""));
+  const supabase = await manager(projectId, "manage_audiences");
+  const [{ data: roles, error: roleError }, { data: audiences, error: audienceError }] = await Promise.all([
+    supabase.from("project_roles").select("role_group").eq("project_id", projectId),
+    supabase.from("production_book_audiences").select("slug,role_groups").eq("project_id", projectId),
+  ]);
+  if (roleError || audienceError) redirect(bookSectionPath(projectId, "access", "Could not check this production’s groups. Nothing was changed.", true));
+  const rows = missingGroupAudiences((roles ?? []).map(role => role.role_group), audiences ?? []);
+  if (!rows.length) redirect(bookSectionPath(projectId, "access", "Every production group already has an audience."));
+  const { error } = await supabase.from("production_book_audiences").insert(rows.map(row => ({ ...row, project_id: projectId })));
+  if (error) redirect(bookSectionPath(projectId, "access", "Could not add the audiences. Nothing was changed.", true));
+  revalidatePath(bookSectionPath(projectId, "access"));
+  redirect(bookSectionPath(projectId, "access", `Added ${rows.length === 1 ? "an audience" : `${rows.length} audiences`}: ${rows.map(row => row.name).join(", ")}.`));
 }

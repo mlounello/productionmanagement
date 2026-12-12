@@ -47,8 +47,8 @@ const server = createServer(async (request,response) => {
     projects:[{id:project,title:"Fixture Production",venue:"Mainstage",production_book_enabled:true,production_timezone:"America/New_York"}],
     production_book_settings:[{overview:"Company information",contact_email:"stage@example.test",default_contact_visibility:"none",report_types:["rehearsal","performance"]}],
     production_book_audiences:[
-      {id:audience,slug:"cast",name:"Cast",active:true,sections:["overview","schedule","call-sheets"],role_groups:["cast"]},
-      {id:general,slug:"general",name:"General",active:true,sections:["overview","schedule","call-sheets","resources","announcements","directory"],role_groups:[]},
+      {id:audience,slug:"cast",name:"Cast",active:true,sections:["overview","schedule","call-sheets","announcements","resources"],role_groups:["cast"],departments:[]},
+      {id:general,slug:"general",name:"General",active:true,sections:["overview","schedule","call-sheets","resources","announcements","directory"],role_groups:[],departments:[]},
     ],
     role_assignments:[{person_id:person,status:"accepted",role_id:"fixture-role",
       people:{id:person,full_name:"Fixture Student",preferred_name:"Alex"},project_roles:{role_group:"cast",department:"Performance",name:"Cast"}
