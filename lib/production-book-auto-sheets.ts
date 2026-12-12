@@ -16,9 +16,12 @@ export async function runScheduledCallSheets() {
     emailDisabled: DISABLE_OUTBOUND_EMAIL,
     allowlist: allowlist(),
     async due(limit) {
-      const { data, error } = await admin.rpc("due_auto_call_sheets", { batch_limit: limit });
+      // With an allowlist, look past the first batch so other productions cannot crowd the allowed ones out.
+      const wide = allowlist().length > 0;
+      const { data, error } = await admin.rpc("due_auto_call_sheets", { batch_limit: wide ? 500 : limit });
       if (error) throw new Error("Automatic call sheets could not be checked.");
-      return (data ?? []) as DueSheet[];
+      const rows = (data ?? []) as DueSheet[];
+      return wide ? rows.filter(row => allowlist().includes(row.project_id)).slice(0, limit) : rows;
     },
     async claim(due) {
       const { data, error } = await admin.from("production_call_sheet_runs")
@@ -38,7 +41,11 @@ export async function runScheduledCallSheets() {
       const { data: audiences } = await admin.from("production_book_audiences").select("id,active,sections").eq("project_id", due.project_id);
       const audienceIds = autoSheetAudienceIds(audiences ?? []);
       if (!audienceIds.length) return null;
+      // Same numbering as the manual action: a leftover draft for this date must not block the insert.
+      const { data: latest } = await admin.from("production_call_sheets").select("revision")
+        .eq("project_id", due.project_id).eq("sheet_date", due.sheet_date).order("revision", { ascending: false }).limit(1).maybeSingle();
       const { data, error } = await admin.from("production_call_sheets").insert({
+        revision: (latest?.revision ?? 0) + 1,
         project_id: due.project_id, sheet_date: due.sheet_date, title: `Call sheet · ${due.sheet_date}`,
         notes: "", status: "published", audience_ids: audienceIds, published_at: new Date().toISOString(),
       }).select("id,revision").single();
@@ -48,11 +55,16 @@ export async function runScheduledCallSheets() {
       await admin.from("production_call_sheet_runs").update({ call_sheet_id: sheetId }).eq("project_id", due.project_id).eq("sheet_date", due.sheet_date);
     },
     async queueEmails(due, sheet) {
-      const { data } = await admin.rpc("book_notice_recipients", {
+      const { data, error } = await admin.rpc("book_notice_recipients", {
         target_project: due.project_id, notice_kind: "sheet", item_id: sheet.id, expected_revision: sheet.revision, requested_people: null,
       });
+      if (error) throw new Error("Recipients could not be loaded.");
       let queued = 0;
+      const seen = new Set<string>();
       for (const recipient of (data ?? []) as { email: string; person_id: string }[]) {
+        const address = recipient.email?.trim().toLowerCase();
+        if (!address || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address) || seen.has(address)) continue;
+        seen.add(address);
         try {
           const job = await queueHtmlEmail({
             to: recipient.email, subject: "ProdMind Production Book · daily call sheet",

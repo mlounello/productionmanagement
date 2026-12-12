@@ -153,7 +153,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     const checks = await Promise.all((others??[]).map(async other=>({other,ok:Boolean((await supabase.rpc("has_production_book_permission",{target_project_id:other.id,requested:"manage_book"})).data)})));
     return checks.filter(item=>item.ok).map(item=>item.other);
   })() : [];
-  const activeLinks = (links ?? []).filter(link=>!link.revoked_at && (!link.expires_at || Date.parse(link.expires_at)>Date.now()));
+  const activeLinks = (links ?? []).filter(link=>!link.label.startsWith("Opened from") && !link.revoked_at && (!link.expires_at || Date.parse(link.expires_at)>Date.now()));
   const linkReview = { active:activeLinks.length, noExpiry:activeLinks.filter(link=>!link.expires_at).length,
     general:activeLinks.filter(link=>link.scope_type==="general"||link.scope_type==="audience").length,
     stale:activeLinks.filter(link=>!link.last_used_at ? Date.now()-Date.parse(link.created_at)>30*86400000 : Date.now()-Date.parse(link.last_used_at)>30*86400000).length };
@@ -180,7 +180,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     publishedEvents: (details??[]).filter(row=>row.publication_status==="published").length,
     draftEvents: (details??[]).filter(row=>row.publication_status==="draft").length,
     publishedEventsWithoutCalls: (details??[]).filter(row=>row.publication_status==="published" && !callsByEvent.get(row.calendar_item_id)?.length).length,
-    activeAccessLinks: (links ?? []).filter(link=>!link.revoked_at && (!link.expires_at || Date.parse(link.expires_at)>Date.now())).length,
+    activeAccessLinks: (links ?? []).filter(link=>!link.label.startsWith("Opened from") && !link.revoked_at && (!link.expires_at || Date.parse(link.expires_at)>Date.now())).length,
     participantsWithoutConfirmedName: new Set((assignments ?? []).filter(assignment=>assignment.status==="accepted" &&
       !confirmedProductionName(assignment.people as unknown as {display_name:string}|null)).map(assignment=>assignment.person_id)).size,
     groupsWithoutAudience: missingGroupAudiences((roles ?? []).map(role=>role.role_group), audienceRows).map(row=>row.name),
@@ -309,7 +309,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
           <div><strong>Active</strong><span>Production Book</span></div>
           <div><strong>{acceptedPeople.length}</strong><span>accepted participants</span></div>
           <div><strong>{(details ?? []).filter(event=>event.publication_status==="published").length}</strong><span>published events</span></div>
-          <div><strong>{(links ?? []).filter(link=>!link.revoked_at && (!link.expires_at || Date.parse(link.expires_at)>Date.now())).length}</strong><span>active access links</span></div>
+          <div><strong>{(links ?? []).filter(link=>!link.label.startsWith("Opened from") && !link.revoked_at && (!link.expires_at || Date.parse(link.expires_at)>Date.now())).length}</strong><span>active access links</span></div>
         </section>
         <section className="panel book-checklist" aria-labelledby="book-checklist-heading">
           <div className="section-heading"><div><h2 id="book-checklist-heading">{checklist.every(item=>item.done) ? "Everything is set up" : `${checklist.filter(item=>!item.done).length} to do before this Book is ready`}</h2>

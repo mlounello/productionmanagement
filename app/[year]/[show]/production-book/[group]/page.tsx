@@ -42,6 +42,7 @@ export default async function ProductionBookAudienceEntry({params,searchParams}:
       {user && query.access!=="review" && <form action={openMyProductionBook.bind(null,address)}>
         <button>Open my Production Book</button>
       </form>}
+      {query.access==="device" && <p role="alert">This device is signed in, but it isn’t on this group’s list. Open the group address your stage manager gave you, or enter your email below.</p>}
       {query.access==="review" && <p role="alert">{canManage
         ? "This account isn’t on this group’s list, so there is no personal Book to open. Use the preview above to see what the group sees."
         : "This account couldn’t open the Book for this group. Try the email address you used to accept your role."}</p>}
@@ -49,7 +50,7 @@ export default async function ProductionBookAudienceEntry({params,searchParams}:
         : <form action={emailMyProductionBook.bind(null,address)} className="stacked-form">
           <p>Use the email address you used to accept your role. After you open your link, this device remembers you, so you won’t be asked again.</p>
           <label className="field"><span>Email address</span><input name="email" type="email" required autoComplete="email" maxLength={254}/></label>
-          {query.access==="email" && <p role="alert">Enter a valid email address.</p>}
+          {query.access==="email" && <p role="alert">Enter your email address and we’ll send your private link.</p>}
           <button className={user ? "secondary" : undefined}>Email my private link</button>
         </form>}
     </section>

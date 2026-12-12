@@ -304,6 +304,8 @@ export async function applyBookPresetAction(data: FormData) {
 
 export async function setBookEmailUpdatesAction(data: FormData) {
   const {project,db} = await context(data,"manage_book","settings");
+  // Automatic call sheets need email on. Switch them off first so turning email off cannot fail on that rule.
+  if (field(data,"enabled") !== "on") await db.from("production_book_settings").update({auto_call_sheet_since:null}).eq("project_id",project);
   const {error} = await db.rpc("set_book_email_preferences",{
     target_project:project,enable_email:field(data,"enabled") === "on",enable_automatic:field(data,"automaticReminders") === "on",
   });

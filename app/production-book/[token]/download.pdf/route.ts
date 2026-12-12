@@ -1,4 +1,5 @@
 import { loadProductionBookAccess } from "@/lib/production-book-access";
+import { showsNativeContent } from "@/lib/production-book-modules";
 import { productionBookPdf, type BookPdfSection } from "@/lib/production-book-pdf";
 
 export const dynamic = "force-dynamic";
@@ -7,7 +8,11 @@ export async function GET(request: Request, { params }: {params:Promise<{token:s
   const { token } = await params;
   const book = await loadProductionBookAccess(token);
   if (!book || book.link.scope_type === "calendar") return new Response("Not found",{status:404});
-  const { project, settings, sections, calls, events, callSheets, directory, resources, announcements } = book;
+  const { project, settings, sections, calls, directory, resources, moduleModes } = book;
+  // "Use outside links" / "Do not use" hide the native version everywhere, not only on the page.
+  const events = showsNativeContent(moduleModes.schedule) ? book.events : [];
+  const callSheets = showsNativeContent(moduleModes["call-sheets"]) ? book.callSheets : [];
+  const announcements = showsNativeContent(moduleModes.announcements) ? book.announcements : [];
   const selector = new URL(request.url).searchParams.get("sheet");
   const sheet = selector ? callSheets.find(item => item.id === selector) : null;
   if (selector && !sheet) return new Response("Not found",{status:404});
@@ -25,7 +30,7 @@ export async function GET(request: Request, { params }: {params:Promise<{token:s
     if (sections.has("overview") && settings?.contact_email) content.push({heading:"Production contact",lines:[settings.contact_email]});
   } else {
     if (sections.has("overview")) content.push({heading:"Overview",lines:[project.venue,settings?.overview,settings?.venue_details,settings?.contact_email].filter(Boolean) as string[]});
-    if (sections.has("schedule")) content.push({heading:"Schedule",lines:events.flatMap(detail=>{
+    if (sections.has("schedule") && showsNativeContent(moduleModes.schedule)) content.push({heading:"Schedule",lines:events.flatMap(detail=>{
       const event = detail.calendar_items as unknown as { id:string; title:string; starts_at:string|null; location:string; status:string } | null;
       if (!event?.starts_at) return [];
       return [`${time(event.starts_at)} | ${event.title} | ${event.location || "Location TBD"}${detail.publication_status === "canceled" || event.status === "cancelled" ? " | CANCELED" : ""}`,

@@ -9,7 +9,11 @@ export const DEVICE_MAX_AGE_SECONDS = 120 * 24 * 60 * 60;
 
 export const deviceCookieName = (projectId: string) => `${DEVICE_COOKIE_PREFIX}${projectId.replace(/-/g, "").slice(0, 16)}`;
 
-const sign = (payload: string, secret: string) => createHmac("sha256", secret).update(payload).digest("base64url");
+// A key derived for this one purpose, so the shared secret is never used directly.
+const sign = (payload: string, secret: string) => {
+  const key = createHmac("sha256", secret).update("production-book-device-v1").digest();
+  return createHmac("sha256", key).update(`production-book-device-v1.${payload}`).digest("base64url");
+};
 
 export function createDeviceValue(projectId: string, personId: string, secret: string, now = Date.now()) {
   const expires = Math.floor(now / 1000) + DEVICE_MAX_AGE_SECONDS;
@@ -27,5 +31,5 @@ export function readDeviceValue(value: string | undefined, projectId: string, se
   const expected = Buffer.from(sign(`${project}.${person}.${expires}`, secret));
   const given = Buffer.from(signature);
   if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
-  return { personId: person };
+  return { personId: person, issuedAt: (Number(expires) - DEVICE_MAX_AGE_SECONDS) * 1000 };
 }

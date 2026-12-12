@@ -1,3 +1,4 @@
+import { showsNativeContent } from "@/lib/production-book-modules";
 import { NextResponse } from "next/server";
 import { buildProductionBookIcs } from "@/lib/production-book";
 import { loadProductionBookAccess } from "@/lib/production-book-access";
@@ -9,7 +10,7 @@ export async function GET(request:Request,{params}:{params:Promise<{token:string
   if(!data?.sections.has("schedule")) return new NextResponse("Not found",{status:404});
   const single = new URL(request.url).searchParams.get("event");
   const calls=new Map(data.calls.map(call=>[call.calendar_item_id,call]));
-  const visible=data.events.flatMap(detail=>{
+  const visible=(showsNativeContent(data.moduleModes.schedule) ? data.events : []).flatMap(detail=>{
     const event=detail.calendar_items as unknown as {id:string;title:string;starts_at:string|null;ends_at:string|null;location:string;status:string;updated_at:string}|null;
     if(!event?.starts_at || (single && single !== event.id))return [];
     const call=data.link.person_id ? calls.get(event.id) : undefined;

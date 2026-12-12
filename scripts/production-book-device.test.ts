@@ -21,3 +21,8 @@ test("it expires after 120 days", () => {
   assert.equal(readDeviceValue(value, project, secret, 121 * 86400000), null);
 });
 test("cookie names are per production", () => assert.match(deviceCookieName(project), /^pb_dev_[0-9a-f]{16}$/));
+test("the issue time is recoverable so revocations after it can be detected", () => {
+  const now = Date.UTC(2027, 0, 1);
+  const read = readDeviceValue(createDeviceValue(project, person, secret, now), project, secret, now);
+  assert.equal(read?.issuedAt, Math.floor(now / 1000) * 1000);
+});

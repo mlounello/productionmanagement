@@ -37,6 +37,8 @@ async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>,
     admin.from("role_assignments").select("id,person_id,role_id,status,assignment_kind,people(id,display_name,email,publicity_headshot_url),project_roles!inner(id,project_id,name,role_group,department)").eq("project_id",link.project_id).eq("project_roles.project_id",link.project_id).eq("status","accepted"),
     link.person_id ? admin.from("production_book_audience_people").select("audience_id").eq("person_id",link.person_id) : Promise.resolve({data:[],error:null})
   ]);
+  // Only a missing table means "migration not applied". Any other error must not silently show hidden content.
+  if (moduleRowsError && !["42P01","PGRST205","PGRST200"].includes((moduleRowsError as {code?:string}).code ?? "")) return null;
   if (!project?.production_book_enabled || settingsError || audienceError || assignmentError || membershipError) return null;
   const assignmentRows = assignments??[];
   const personAssignments = link.person_id ? assignmentRows.filter(a=>a.person_id===link.person_id) : [];
