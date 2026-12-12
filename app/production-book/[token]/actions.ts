@@ -1,5 +1,8 @@
 "use server";
 
+import { cookies } from "next/headers";
+import { DEVICE_COOKIE_PREFIX } from "@/lib/production-book-device";
+
 import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 import { hashProductionBookToken } from "@/lib/production-book";
@@ -15,4 +18,9 @@ export async function acknowledgeFromMyBookAction(formData:FormData) {
     credential_hash:hashProductionBookToken(token),target_request:requestId,
   });
   redirect(`/production-book/${token}/updates?ack=${!error && data ? "recorded" : "unavailable"}`);
+}
+
+export async function forgetThisDeviceAction() {
+  const store = await cookies();
+  for (const cookie of store.getAll()) if (cookie.name.startsWith(DEVICE_COOKIE_PREFIX)) store.delete(cookie.name);
 }

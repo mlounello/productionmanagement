@@ -159,7 +159,7 @@ Written for someone using the Production Book for the first time. This file is g
 *For: Cast, crew, faculty.* Open your Book on your phone and find your next call.
 
 1. Open the link or group address your stage manager sent.
-2. If it asks, sign in, or enter the email you used to accept your role and we’ll send your personal link.
+2. The first time, it may ask for the email you used to accept your role. We’ll send your personal link, and this device will remember you after you open it.
 3. Your next call is the first thing you see. Open My Calls for all of them.
 4. Save the page to your home screen so it’s one tap next time.
 5. Under Updates, press ‘I’ve read this’ when asked to acknowledge something.
@@ -168,6 +168,7 @@ Written for someone using the Production Book for the first time. This file is g
 
 - Your personal link is private. Don’t forward it.
 - Links expire. If yours stops working, request a new one from the group address with your email.
+- A remembered device skips the email step for about four months. Press ‘Forget this device’ at the bottom of your Book on a shared computer.
 
 ## Add production events to your personal calendar {#calendar}
 

@@ -130,11 +130,11 @@ export const bookGuides: BookGuide[] = [
   ], good_to_know: ["Preview is read-only. Nothing is saved, no one is notified, and you aren’t pretending to be anyone.", "You can open a group’s address while signed in as staff; it offers the same preview."] },
   { id: "participant", title: "Access the Book as a participant", who: "Cast, crew, faculty", summary: "Open your Book on your phone and find your next call.", steps: [
     "Open the link or group address your stage manager sent.",
-    "If it asks, sign in, or enter the email you used to accept your role and we’ll send your personal link.",
+    "The first time, it may ask for the email you used to accept your role. We’ll send your personal link, and this device will remember you after you open it.",
     "Your next call is the first thing you see. Open My Calls for all of them.",
     "Save the page to your home screen so it’s one tap next time.",
     "Under Updates, press ‘I’ve read this’ when asked to acknowledge something.",
-  ], good_to_know: ["Your personal link is private. Don’t forward it.", "Links expire. If yours stops working, request a new one from the group address with your email."] },
+  ], good_to_know: ["Your personal link is private. Don’t forward it.", "Links expire. If yours stops working, request a new one from the group address with your email.", "A remembered device skips the email step for about four months. Press ‘Forget this device’ at the bottom of your Book on a shared computer."] },
   { id: "calendar", title: "Add production events to your personal calendar", who: "Cast and crew", summary: "Keep your schedule in the calendar app you already use.", steps: [
     "Open your Book and go to Schedule.",
     "To add one event, press Add this event.",

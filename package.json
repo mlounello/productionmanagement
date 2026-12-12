@@ -60,7 +60,8 @@
     "test:production-call-conflicts": "node --experimental-strip-types --test scripts/production-call-conflicts.test.ts",
     "test:production-schedule-occurrences": "node --experimental-strip-types --test scripts/production-schedule-occurrences.test.ts",
     "test:production-day-status": "node --experimental-strip-types --test scripts/production-day-status.test.ts",
-    "test:production-call-targets": "node --experimental-strip-types --test scripts/production-call-targets.test.ts"
+    "test:production-call-targets": "node --experimental-strip-types --test scripts/production-call-targets.test.ts",
+    "test:production-book-device": "node --experimental-strip-types --test scripts/production-book-device.test.ts"
   },
   "dependencies": {
     "@fullcalendar/daygrid": "^6.1.20",

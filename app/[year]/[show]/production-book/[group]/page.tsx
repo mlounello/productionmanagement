@@ -1,8 +1,11 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { cookies } from "next/headers";
+import { notFound, redirect } from "next/navigation";
 import { getCurrentUser } from "@/lib/auth";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
-import type { BookAddress } from "@/lib/production-book-address";
+import { deviceCookieName, readDeviceValue } from "@/lib/production-book-device";
+import { profileIntakeHmacSecret } from "@/lib/profile-intake-secret";
+import { productionBookAudiencePath, type BookAddress } from "@/lib/production-book-address";
 import { loadBookAudienceAddress } from "@/lib/production-book-audience-entry";
 import { emailMyProductionBook, openMyProductionBook } from "./actions";
 
@@ -15,6 +18,15 @@ export default async function ProductionBookAudienceEntry({params,searchParams}:
   const address = await params;
   const [target,user,query] = await Promise.all([loadBookAudienceAddress(address),getCurrentUser(),searchParams]);
   if (!target) notFound();
+  // A remembered device goes straight to its Book (the open route re-checks the roster and falls back here).
+  let rememberedPath: string | null = null;
+  if (!query.access) {
+    try {
+      const remembered = readDeviceValue((await cookies()).get(deviceCookieName(target.project.id))?.value, target.project.id, profileIntakeHmacSecret(process.env));
+      if (remembered) rememberedPath = productionBookAudiencePath(address);
+    } catch { rememberedPath = null; }
+  }
+  if (rememberedPath) redirect(`${rememberedPath}/open`);
   // Staff who run this Book can preview it as this group instead of hitting an "accepted role" wall.
   const canManage = user ? Boolean((await (await createSupabaseServerClient()).rpc("has_production_book_permission",
     {target_project_id:target.project.id,requested:"manage_book"})).data) : false;
@@ -35,7 +47,7 @@ export default async function ProductionBookAudienceEntry({params,searchParams}:
         : "This account couldn’t open the Book for this group. Try the email address you used to accept your role."}</p>}
       {query.access==="requested" ? <p role="status">If this address matches an accepted role with access, look for a private Production Book link in your inbox.</p>
         : <form action={emailMyProductionBook.bind(null,address)} className="stacked-form">
-          <p>Use the email address you used to accept your role.</p>
+          <p>Use the email address you used to accept your role. After you open your link, this device remembers you, so you won’t be asked again.</p>
           <label className="field"><span>Email address</span><input name="email" type="email" required autoComplete="email" maxLength={254}/></label>
           {query.access==="email" && <p role="alert">Enter a valid email address.</p>}
           <button className={user ? "secondary" : undefined}>Email my private link</button>

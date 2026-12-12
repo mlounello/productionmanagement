@@ -8,7 +8,8 @@ import { showsModuleLinks, showsNativeContent } from "@/lib/production-book-modu
 
 /** Staff preview: the already-loaded, already-authorized data plus how to build in-preview links. No credential exists. */
 export type BookPreview = { data: NonNullable<Awaited<ReturnType<typeof loadProductionBookAccess>>>; href: (page: string) => string };
-import { acknowledgeFromMyBookAction } from "./actions";
+import { RememberDevice } from "@/components/remember-device";
+import { acknowledgeFromMyBookAction, forgetThisDeviceAction } from "./actions";
 
 type CalendarEvent = { id: string; title: string; starts_at: string; ends_at: string | null; location: string; status: string };
 type Person = { id:string; display_name:string };
@@ -222,7 +223,9 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
       {view !== "home" && <div className="book-document-actions"><PrintButton label="Print this page"/>
         {live && <a href={`${base}/download.pdf`}>Download Production Book PDF</a>}</div>}
     </div>
+    {live && data.link.scope_type === "person" && <RememberDevice token={token}/>}
     <footer className="participant-book-footer"><strong>{project.title}</strong>
+      {live && data.link.scope_type === "person" && <form action={forgetThisDeviceAction}><button className="link-button" type="submit">Forget this device</button></form>}
       {contact && <a href={`mailto:${contact}`}>Email the production team</a>}
     </footer>
   </div>;
