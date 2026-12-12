@@ -516,3 +516,33 @@ export async function deleteDraftEventAction(data: FormData) {
   if (error || !removed?.length) backToDay(project, eventId, "The event could not be deleted. It may have records attached, such as attendance. Cancel it instead.", true);
   backToDay(project, null, "Draft event deleted. Your production schedule was not changed.");
 }
+
+// Publishes a draft event from the day panel. Same rules as the full event form: publish permission,
+// and a one-time "I have reviewed reported conflicts" step when called people have conflicts.
+export async function publishDayEventAction(data: FormData) {
+  const { project, db } = await context(data, "manage_schedule", "schedule");
+  const eventId = uuid.parse(field(data, "eventId"));
+  const [itemResult, detailResult, projectRow] = await Promise.all([
+    db.from("calendar_items").select("title,starts_at,ends_at,location").eq("project_id", project).eq("id", eventId).maybeSingle(),
+    db.from("production_schedule_details").select("publication_status,event_type,rehearsal_objectives,material,audience_ids").eq("project_id", project).eq("calendar_item_id", eventId).maybeSingle(),
+    db.from("projects").select("production_timezone").eq("id", project).limit(1),
+  ]);
+  const item = itemResult.data, detail = detailResult.data;
+  if (!item?.starts_at || !detail) backToDay(project, null, "That event could not be found.", true);
+  if (detail.publication_status !== "draft") backToDay(project, eventId, "This event is already published or canceled.", true);
+  const zone = projectRow.data?.[0]?.production_timezone ?? "America/New_York";
+  const startLocal = productionDateTime(item.starts_at, zone), endLocal = productionDateTime(item.ends_at ?? item.starts_at, zone);
+  const review = await db.rpc("book_schedule_call_review", { target_project: project, target_event: eventId });
+  const conflictCount = review.data ? reportedConflicts(review.data as BookCallReview, iso => productionDateTime(iso, zone)).length : 0;
+  if (needsConflictAcknowledgement({ wasPublished: false, publishing: true, conflictCount, acknowledged: data.get("acknowledgeConflicts") === "on" })) {
+    backToDay(project, eventId, `${conflictCount} ${conflictCount === 1 ? "person has" : "people have"} a reported conflict. Review them, tick “I have reviewed any reported conflicts,” and publish again.`, true);
+  }
+  const dayShift = Math.round((Date.parse(`${endLocal.slice(0, 10)}T12:00:00Z`) - Date.parse(`${startLocal.slice(0, 10)}T12:00:00Z`)) / 86400000);
+  const { error } = await db.rpc("save_book_events", {
+    target_project: project, target_event: eventId, local_dates: [startLocal.slice(0, 10)],
+    payload: { title: item.title, start: startLocal.slice(11, 16), end: endLocal.slice(11, 16), endDays: Math.max(0, Math.min(14, dayShift)),
+      location: item.location ?? "", eventType: detail.event_type, status: "published", objectives: detail.rehearsal_objectives ?? "", material: detail.material ?? "", audiences: detail.audience_ids ?? [] },
+  });
+  if (error) backToDay(project, eventId, error.message, true);
+  backToDay(project, eventId, "Published. Participants can now see it in their Book. Nothing was emailed.");
+}
