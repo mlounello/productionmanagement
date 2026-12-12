@@ -3721,3 +3721,8 @@ a.readiness-main:hover { color: var(--siena-green); }
 .call-warning{border:1px solid #d1d5db;border-radius:8px;padding:.6rem .8rem;background:#f9fafb}
 .call-warning.warn{border-color:#fcc917;background:#fff8dc}
 .call-warning ul{margin:.3rem 0 .3rem 1.1rem}
+
+.pending-banner{display:flex;gap:1rem;align-items:center;justify-content:space-between;border:3px solid #b01c2e;background:#fff1f2;border-radius:10px;padding:1rem 1.25rem;margin:1rem 0}
+.pending-banner h2{margin:0 0 .25rem;color:#7f1020}
+.pending-banner ul{margin:.4rem 0 0 1.1rem}
+@media (max-width:640px){.pending-banner{flex-direction:column;align-items:stretch}}

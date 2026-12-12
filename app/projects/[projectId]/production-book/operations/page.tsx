@@ -5,6 +5,8 @@ import { z } from "zod";
 import { ProjectWorkspaceNav } from "@/components/project-workspace-nav";
 import { FeedbackBanner } from "@/components/ui/feedback-banner";
 import { ProductionBookCalendar } from "@/components/production-book-calendar";
+import { PendingChangesBanner } from "@/components/pending-changes-banner";
+import { loadPendingChanges } from "@/lib/production-book-pending-server";
 import { ProductionBookNoticeForm } from "@/components/production-book-notice-form";
 import { requireUser } from "@/lib/auth";
 import { productionBookTemplate, productionBookTemplateVersion } from "@/lib/production-book-template";
@@ -418,6 +420,7 @@ export default async function OperationsPage({ params, searchParams }: {
       {available.filter(item=>item!=="meetings" || enabledReports.includes("meeting")).map(section => <Link aria-current={tab === section ? "page" : undefined} className={tab === section ? "active" : ""} key={section} href={`?tab=${section}`}>{section[0].toUpperCase() + section.slice(1)}</Link>)}
     </nav>
     <FeedbackBanner error={query.error} success={query.success}/>
+    {settings.data?.email_updates_enabled && tab !== "notices" && <PendingChangesBanner projectId={projectId} summary={await loadPendingChanges(projectId)}/>}
     {tab === "schedule" && <ScheduleWorkspace days={panelDays} choices={callChoices} zone={zone} projectId={projectId} openDay={query.day}
       actions={{save:saveDayCallsAction,update:updateDayCallAction,remove:removeDayCallAction}}/>}
     {tab === "schedule" && <section className="panel" id="production-schedule-days">

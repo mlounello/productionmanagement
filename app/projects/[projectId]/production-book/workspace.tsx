@@ -29,6 +29,8 @@ import { confirmedProductionName, productionRosterName } from "@/lib/production-
 import { productionBookAudiencePath } from "@/lib/production-book-address";
 import { DISABLE_OUTBOUND_EMAIL, SITE_URL } from "@/lib/config";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { PendingChangesBanner } from "@/components/pending-changes-banner";
+import { loadPendingChanges } from "@/lib/production-book-pending-server";
 import { setAutoCallSheetsAction, addMissingGroupAudiencesAction, activateProductionBookAction, applyBookResourceTemplateAction, publishEventAction, queueBookAcknowledgmentRemindersAction, removeBookCallAction, revokeAccessLinkAction, saveBookSettingsAction, saveBookModulesAction, saveBookResourceTemplateAction, setStaffProductionNameAction, shareBookReportSummaryAction, startBookReportRevisionAction } from "./actions";
 
 export type BookWorkspaceQuery = {error?:string;success?:string;draft?:string;page?:string;group?:string;person?:string;department?:string};
@@ -144,6 +146,8 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
   const {data:moduleRows,error:moduleRowsError} = await supabase.from("production_book_module_settings").select("module,mode").eq("project_id",projectId);
   const modeStorage = !moduleRowsError;
   // Automatic call sheets: optional until the database update exists. Only managers with publish rights see the panel.
+  const homeEmail = view==="home" ? (await supabase.from("production_book_settings").select("email_updates_enabled").eq("project_id",projectId).maybeSingle()).data : null;
+  const homePending = homeEmail?.email_updates_enabled ? await loadPendingChanges(projectId) : null;
   const autoSheet = view==="calls" && canPublish ? await supabase.from("production_book_settings").select("auto_call_sheet_since,auto_call_sheet_horizon_days,email_updates_enabled").eq("project_id",projectId).maybeSingle() : null;
   const autoSheetAvailable = Boolean(autoSheet && !autoSheet.error);
   const reviewSnapshots = view==="calls" ? (await supabase.from("production_call_sheets").select("id,sheet_date,revision,schedule_snapshot").eq("project_id",projectId).eq("status","published")).data ?? [] : [];
@@ -291,6 +295,7 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
       </nav>
       {bookPageHelp[view] && <InlineHelp title={bookPageHelp[view].title}><ul>{bookPageHelp[view].points.map(point=><li key={point}>{point}</li>)}</ul></InlineHelp>}
       {view==="home" && <>
+        <PendingChangesBanner projectId={projectId} summary={homePending}/>
         <section className="book-status-strip" aria-label="Production Book status">
           <div><strong>Active</strong><span>Production Book</span></div>
           <div><strong>{acceptedPeople.length}</strong><span>accepted participants</span></div>
