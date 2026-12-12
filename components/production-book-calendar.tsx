@@ -10,9 +10,9 @@ const tones = {
 } as const;
 type Tone = keyof typeof tones;
 
-export function ProductionBookCalendar({ events, planned = [], zone }: {
+export function ProductionBookCalendar({ events, planned = [], zone, onSelect }: {
   events: Array<{id:string; title:string; start:string; end?:string; canceled:boolean; tone?:Tone; status?:string}>;
-  planned?: Array<{id:string; title:string; start:string; end?:string; tone:Tone; status:string}>; zone:string;
+  planned?: Array<{id:string; title:string; start:string; end?:string; tone:Tone; status:string}>; zone:string; onSelect?: (id:string) => void;
 }) {
   // Open on the next upcoming day (event or schedule day); if everything is past, the most recent one.
   const todayKey = new Date().toISOString().slice(0, 10);
@@ -52,6 +52,7 @@ export function ProductionBookCalendar({ events, planned = [], zone }: {
           backgroundColor:"#ffffff",borderColor:tones[day.tone].color,textColor:"#1f2937",classNames:["book-planned-day"]})),
       ]}
       eventClick={info => {
+        if (onSelect) { onSelect(info.event.id.startsWith("plan:") ? info.event.id.slice(5) : info.event.id); return; }
         if (info.event.id.startsWith("plan:")) {
           const row = document.getElementById(`plan-${info.event.id.slice(5)}`);
           row?.scrollIntoView({block:"center"}); row?.querySelector("button")?.focus({preventScroll:true});

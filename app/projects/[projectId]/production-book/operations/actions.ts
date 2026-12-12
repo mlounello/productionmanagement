@@ -14,6 +14,7 @@ import { productionSchedulePattern } from "@/lib/production-schedule-pattern";
 import { needsConflictAcknowledgement, reportedConflicts, type BookCallReview } from "@/lib/production-call-review";
 import { productionDateTime } from "@/lib/production-operations";
 import { occurrenceHasEvent, scheduleOccurrences, type ScheduleWindow } from "@/lib/production-schedule-occurrences";
+import { parseCallTargets } from "@/lib/production-call-targets";
 import { scheduleCategoryLabels, type ScheduleCategory } from "@/lib/rehearsal-conflicts";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
@@ -372,36 +373,114 @@ export async function queueBookNoticeAction(data: FormData) {
   finish(project,"notices",`${processed} queued or previously delivered. ${recipients.length-processed} skipped or could not queue.`,processed===0);
 }
 
-// Turns one day of the production schedule (Schedule & Conflicts) into a Book
-// event, held as a draft, so calls can be added. Reads the schedule tables only;
-// it never edits them. The day is re-derived on the server, never trusted from the form.
-export async function addCallsToScheduleDayAction(data: FormData) {
-  const { project, db } = await context(data, "manage_schedule", "schedule");
-  const windowId = uuid.parse(field(data, "windowId"));
-  const date = z.string().date().parse(field(data, "date"));
+// ---- Calls, made from the calendar's day panel -------------------------------------------
+
+function backToDay(project: string, eventId: string | null, message: string, error = false): never {
+  const search = new URLSearchParams({ tab: "schedule", [error ? "error" : "success"]: message });
+  if (eventId) search.set("day", eventId);
+  redirect(`/projects/${project}/production-book/operations?${search}`);
+}
+
+// Creates the draft Book event for a production-schedule day (reading, never editing, the
+// schedule tables). The day is re-derived on the server, never trusted from the form.
+async function ensureDayEvent(db: Awaited<ReturnType<typeof createSupabaseServerClient>>, project: string, windowId: string, date: string) {
   const [windowResult, calendarResult, projectResult, eventResult] = await Promise.all([
     db.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,active,schedule_category,location,applies_to").eq("project_id", project).eq("id", windowId).eq("active", true).limit(1),
     db.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id", project).limit(1),
     db.from("projects").select("production_timezone").eq("id", project).limit(1),
-    db.from("calendar_items").select("starts_at").eq("project_id", project).not("starts_at", "is", null),
+    db.from("calendar_items").select("id,starts_at").eq("project_id", project).not("starts_at", "is", null),
   ]);
   const zone = projectResult.data?.[0]?.production_timezone ?? "America/New_York";
   const window = (windowResult.data?.[0] ?? null) as ScheduleWindow | null;
   const occurrence = window ? scheduleOccurrences([window], calendarResult.data?.[0] ?? null).find(item => item.date === date) : undefined;
-  if (!occurrence) finish(project, "schedule", "That day is no longer in the production schedule. Reload the page and try again.", true);
-  const starts = (eventResult.data ?? []).map(row => productionDateTime(row.starts_at, zone));
-  if (occurrenceHasEvent(occurrence, starts)) finish(project, "schedule", "Calls were already added for that day.", true);
+  if (!occurrence) backToDay(project, null, "That day is no longer in the production schedule. Reload the page and try again.", true);
+  const existing = (eventResult.data ?? []).find(row => productionDateTime(row.starts_at, zone).slice(0, 16) === `${occurrence.date}T${occurrence.start}`);
+  if (existing) return { eventId: existing.id as string, zone, occurrence };
   const label = scheduleCategoryLabels[occurrence.category as ScheduleCategory] ?? "Rehearsal";
   const { data: ids, error } = await db.rpc("save_book_events", {
     target_project: project, target_event: null, local_dates: [occurrence.date],
-    payload: {
-      title: occurrence.title, start: occurrence.start, end: occurrence.end, endDays: 0, location: occurrence.location,
-      eventType: label, status: "draft", objectives: "", material: "", audiences: [],
-    },
+    payload: { title: occurrence.title, start: occurrence.start, end: occurrence.end, endDays: 0, location: occurrence.location,
+      eventType: label, status: "draft", objectives: "", material: "", audiences: [] },
   });
-  if (error) finish(project, "schedule", error.message, true);
   const eventId = (ids as string[] | null)?.[0];
-  const search = new URLSearchParams({ tab: "schedule", success: "Added as a draft. Choose who is called below." });
-  if (eventId) search.set("reviewEvent", eventId);
-  redirect(`/projects/${project}/production-book/operations?${search}#call-review`);
+  if (error || !eventId) backToDay(project, null, error?.message ?? "The day could not be added.", true);
+  return { eventId, zone, occurrence };
+}
+
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+
+export async function saveDayCallsAction(data: FormData) {
+  const { project, db, user } = await context(data, "manage_calls", "schedule");
+  const input = z.object({
+    eventId: uuid.optional(), windowId: uuid.optional(), date: z.string().date().optional(),
+    start: clockTime, end: clockTime, notes: z.string().max(1000),
+  }).safeParse({
+    eventId: field(data, "eventId") || undefined, windowId: field(data, "windowId") || undefined, date: field(data, "date") || undefined,
+    start: field(data, "start"), end: field(data, "end"), notes: field(data, "notes"),
+  });
+  const known = field(data, "eventId") || null;
+  if (!input.success) backToDay(project, known, "Enter a start and end time for the call.", true);
+  const targets = parseCallTargets(data.getAll("target").map(String));
+  if (!targets.length) backToDay(project, known, "Choose who is called.", true);
+  if (input.data.end <= input.data.start) backToDay(project, known, "The call must end after it starts.", true);
+  let eventId = input.data.eventId ?? null, zone = "America/New_York", date = input.data.date ?? "";
+  if (!eventId) {
+    if (!input.data.windowId || !input.data.date) backToDay(project, null, "Choose a day first.", true);
+    const created = await ensureDayEvent(db, project, input.data.windowId, input.data.date);
+    eventId = created.eventId; zone = created.zone; date = created.occurrence.date;
+  } else {
+    const [item, projectRow] = await Promise.all([
+      db.from("calendar_items").select("starts_at").eq("project_id", project).eq("id", eventId).maybeSingle(),
+      db.from("projects").select("production_timezone").eq("id", project).limit(1),
+    ]);
+    if (!item.data?.starts_at) backToDay(project, null, "That event could not be found.", true);
+    zone = projectRow.data?.[0]?.production_timezone ?? zone;
+    date = productionDateTime(item.data.starts_at, zone).slice(0, 10);
+  }
+  const [from, to] = await Promise.all([
+    db.rpc("book_local_timestamp", { target_project: project, local_value: `${date}T${input.data.start}` }),
+    db.rpc("book_local_timestamp", { target_project: project, local_value: `${date}T${input.data.end}` }),
+  ]);
+  if (from.error || !from.data || to.error || !to.data) backToDay(project, eventId, "Check the call times.", true);
+  const { error } = await db.from("production_event_calls").insert(targets.map(target => ({
+    project_id: project, calendar_item_id: eventId, target_type: target.type, target_id: target.id, target_key: target.key,
+    call_at: from.data, release_at: to.data, notes: input.data.notes, created_by: user.id,
+  })));
+  if (error) backToDay(project, eventId, error.message, true);
+  backToDay(project, eventId, `Added ${targets.length} call${targets.length === 1 ? "" : "s"}. They stay private until you publish the event.`);
+}
+
+export async function updateDayCallAction(data: FormData) {
+  const { project, db } = await context(data, "manage_calls", "schedule");
+  const eventId = uuid.parse(field(data, "eventId"));
+  const callId = uuid.parse(field(data, "callId"));
+  const input = z.object({ start: clockTime, end: clockTime, notes: z.string().max(1000) })
+    .safeParse({ start: field(data, "start"), end: field(data, "end"), notes: field(data, "notes") });
+  if (!input.success) backToDay(project, eventId, "Enter a start and end time for the call.", true);
+  if (input.data.end <= input.data.start) backToDay(project, eventId, "The call must end after it starts.", true);
+  const [call, projectRow] = await Promise.all([
+    db.from("production_event_calls").select("call_at").eq("project_id", project).eq("calendar_item_id", eventId).eq("id", callId).maybeSingle(),
+    db.from("projects").select("production_timezone").eq("id", project).limit(1),
+  ]);
+  if (!call.data) backToDay(project, eventId, "That call could not be found.", true);
+  const date = productionDateTime(call.data.call_at, projectRow.data?.[0]?.production_timezone ?? "America/New_York").slice(0, 10);
+  const [from, to] = await Promise.all([
+    db.rpc("book_local_timestamp", { target_project: project, local_value: `${date}T${input.data.start}` }),
+    db.rpc("book_local_timestamp", { target_project: project, local_value: `${date}T${input.data.end}` }),
+  ]);
+  if (from.error || !from.data || to.error || !to.data) backToDay(project, eventId, "Check the call times.", true);
+  const { error } = await db.from("production_event_calls").update({ call_at: from.data, release_at: to.data, notes: input.data.notes })
+    .eq("project_id", project).eq("calendar_item_id", eventId).eq("id", callId);
+  if (error) backToDay(project, eventId, error.message, true);
+  backToDay(project, eventId, "Call updated.");
+}
+
+export async function removeDayCallAction(data: FormData) {
+  const { project, db } = await context(data, "manage_calls", "schedule");
+  const eventId = uuid.parse(field(data, "eventId"));
+  const callId = uuid.parse(field(data, "callId"));
+  const { data: removed, error } = await db.from("production_event_calls").delete().eq("project_id", project)
+    .eq("calendar_item_id", eventId).eq("id", callId).select("id");
+  if (error || !removed?.length) backToDay(project, eventId, error?.message ?? "The call could not be removed.", true);
+  backToDay(project, eventId, "Call removed. Call sheets that were already published keep their saved copy.");
 }

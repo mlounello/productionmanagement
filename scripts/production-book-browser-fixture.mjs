@@ -58,6 +58,8 @@ const server = createServer(async (request,response) => {
     {person_id:"p2",status:"accepted",people:{display_name:"Ben Example"},project_roles:{role_group:"cast",name:"Cast"}},
     {person_id:"p3",status:"accepted",people:{display_name:"Cy Example"},project_roles:{role_group:"cast",name:"Cast"}}],
     casting_offers:[],
+    project_roles:[{id:"rr1",name:"Mary",role_group:"cast",department:"Performance"},{id:"rr2",name:"Stage Manager",role_group:"crew",department:"Stage Management"}],
+    production_event_calls:[{id:"call1",calendar_item_id:event,target_type:"role_group",target_id:null,target_key:"cast",call_at:starts,release_at:ends,notes:"Bring scripts"}],
     rehearsal_conflict_responses:[1,2,3].map(n=>({id:"r"+n,person_id:"p"+n,source_type:"manual",source_id:"x",submitted_at:"2026-12-01T00:00:00Z",general_notes:"",
       responses:[
         {window_id:"11111111-1111-4111-8111-111111111111",availability:"fully_available",unavailable_reason:"",unavailable:[],preference_enabled:false,preference_start:"",preference_end:"",preference_notes:""},
@@ -102,7 +104,7 @@ const server = createServer(async (request,response) => {
       {person_id:"p2",full_name:"Ben Example",status:null,is_called:true,call_at:starts},
       {person_id:"p3",full_name:"Cy Example",status:null,is_called:true,call_at:starts},
     ];
-    else if (name==="book_schedule_call_filter") payload = {event_ids:[],people:[],departments:[]};
+    else if (name==="book_schedule_call_filter") payload = {event_ids:[event],people:[],departments:[]};
     else if (name==="book_schedule_call_review") {
       // Fake data: Ana reported being unavailable all day; Ben is also called to another event at the same time.
       const localDate = new Date(starts).toLocaleDateString("en-CA",{timeZone:"America/New_York"});
