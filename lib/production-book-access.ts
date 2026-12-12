@@ -55,7 +55,6 @@ async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>,
     audiences: audiences ?? [], modules: settings?.participant_modules, roleGroups, departments, explicitIds,
     audienceId: link.audience_id, includeGeneral: link.scope_type !== "audience",
   });
-  const directoryGroups = new Set([...roleGroups, ...sources.filter(audience => audience.slug !== "general").flatMap(audience => audience.role_groups)]);
   const [{data:resources},{data:announcements},{data:eventDetails},{data:calls},{data:callSheets},{data:contactSharing},{data:participantActions}] = await Promise.all([
     admin.from("production_book_resources").select(moduleRowsError ? "id,name,url,description,category,audience_ids,department,person_ids,sort_order,staff_only" : "id,name,url,description,category,audience_ids,department,person_ids,sort_order,staff_only,module").eq("project_id",link.project_id).eq("active",true).order("sort_order"),
     admin.from("production_announcements").select("id,title,body,pinned,audience_ids,department,person_ids,published_at,expires_at").eq("project_id",link.project_id).eq("status","published").order("pinned",{ascending:false}).order("published_at",{ascending:false}),
@@ -109,7 +108,8 @@ async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>,
     for (const assignment of assignmentRows) {
       const person = assignment.people as unknown as {id:string;display_name:string;publicity_headshot_url:string;email:string} | null;
       const role = assignment.project_roles as unknown as {name:string;role_group:string;department:string} | null;
-      if (!person || !role || !directoryGroups.has(role.role_group)) continue;
+      // The face sheet lists everyone working on the production, not only the viewer's own group.
+      if (!person || !role) continue;
       const name = confirmedProductionName(person);
       if (!name) continue;
       const consent = directoryConsent.get(person.id);
