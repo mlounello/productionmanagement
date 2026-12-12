@@ -243,6 +243,14 @@ Local disposable Postgres: confirmed versus unconfirmed email, unlinked account,
 
 ---
 
+## Owner decisions recorded (2026-12-11)
+
+- **B2 cadence:** daily run only. No send-time column. Stay on the current Vercel plan.
+- **B2 schedule changes after sending:** flag the sheet as changed and let a manager decide. The app will not send a "revised" notice automatically.
+- **B3 read-only checks (from the repo only; the live project was not queried):**
+  - `people.auth_user_id` has **no unique constraint or index** in any migration (it is only a foreign key to `auth.users`). So two people rows could in principle point at one account. `my_book_person` already returns at most one row (`limit 1`), but with duplicates the choice would be arbitrary. Before approving B3, a read-only count of duplicate `auth_user_id` values in the live table is needed. I have not run it.
+  - Email confirmation: `supabase/config.toml` shows `enable_confirmations = false`, but that file configures the **local** development stack, not the hosted project. The hosted setting is UNKNOWN from here; it is visible only in the Supabase dashboard. The function's `email_confirmed_at` check protects either way, but if confirmation is off there, confirmed-email status may not prove inbox ownership.
+
 ## Authorization checklist
 
 For each proposal you approve, I'd still ask you to confirm: (1) the exact file I will create under `supabase/migrations/`, (2) that you run it, or explicitly tell me to, and (3) which project it runs against. I will not push the branch, run a migration, change Vercel settings, or add environment variables without that.

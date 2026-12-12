@@ -36,13 +36,15 @@ export default async function ProductionBookPreview({ params, searchParams }: {
   const [{ data: project }, { data: audiences }, { data: assignments }] = await Promise.all([
     supabase.from("projects").select("id,title,production_book_enabled").eq("id", projectId.data).maybeSingle(),
     supabase.from("production_book_audiences").select("id,name,slug").eq("project_id", projectId.data).eq("active", true).order("sort_order"),
-    supabase.from("role_assignments").select("person_id,people(display_name)").eq("project_id", projectId.data).eq("status", "accepted"),
+    supabase.from("role_assignments").select("person_id,people(display_name,email)").eq("project_id", projectId.data).eq("status", "accepted"),
   ]);
   if (!project) notFound();
 
   const people = [...new Map((assignments ?? []).map(row => {
-    const person = row.people as unknown as { display_name: string } | null;
-    return [row.person_id, productionRosterName(person, row.person_id)] as const;
+    const person = row.people as unknown as { display_name: string; email: string | null } | null;
+    // Managers already see this email on the Face Sheet; it only tells apart people whose names are pending.
+    const label = productionRosterName(person, row.person_id);
+    return [row.person_id, person?.email ? `${label} (${person.email})` : label] as const;
   })).entries()].sort((a, b) => a[1].localeCompare(b[1]));
 
   const data = project.production_book_enabled ? await loadProductionBookPreview({
