@@ -315,9 +315,9 @@ export default async function OperationsPage({ params, searchParams }: {
   const [windowRows, calendarRow, responseRows, assignmentRows, offerRows] = tab === "schedule" ? await Promise.all([
     db.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,call_type,max_call_minutes,collect_preferences,applies_to,required,instructions,schedule_category,location,include_in_audition,active").eq("project_id",projectId).eq("active",true),
     db.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id",projectId).maybeSingle(),
-    db.from("rehearsal_conflict_responses").select("id,person_id,source_type,source_id,responses,one_off_conflicts,general_notes,submitted_at").eq("project_id",projectId).order("submitted_at",{ascending:false}),
+    db.from("rehearsal_conflict_responses").select("id,person_id,source_type,source_id,responses,one_off_conflicts,general_notes,submitted_at,people(display_name,email)").eq("project_id",projectId).order("submitted_at",{ascending:false}),
     db.from("role_assignments").select("person_id,people(display_name,email),project_roles(name,role_group)").eq("project_id",projectId).eq("status","accepted"),
-    db.from("casting_offers").select("id,status").eq("project_id",projectId),
+    db.from("casting_offers").select("id,status,released_at").eq("project_id",projectId),
   ]) : [null,null,null,null,null];
   const eventStarts = events.map(event=>productionDateTime(event.starts_at,zone));
   const planWindows = (windowRows?.data ?? []) as unknown as ConflictWindowSnapshot[];
@@ -331,6 +331,14 @@ export default async function OperationsPage({ params, searchParams }: {
     if (!current.roles.includes(row.project_roles.name)) current.roles.push(row.project_roles.name);
     if (!current.roleGroups.includes(row.project_roles.role_group)) current.roleGroups.push(row.project_roles.role_group);
     castPeople.set(row.person_id,current);
+  }
+  // Actors who accepted an offer but have not been released yet have no official assignment, so use their offer answers.
+  const unreleasedOffers = new Set((offerRows?.data ?? []).filter(offer=>offer.status==="accepted"&&!offer.released_at).map(offer=>offer.id));
+  let pendingCast = 0;
+  for (const response of (responseRows?.data ?? []) as unknown as Array<{person_id:string;source_type:string;source_id:string;people:{display_name:string;email:string}|null}>) {
+    if (response.source_type!=="casting_offer"||!unreleasedOffers.has(response.source_id)||castPeople.has(response.person_id)) continue;
+    castPeople.set(response.person_id,{id:response.person_id,name:productionRosterName(response.people,response.person_id),email:response.people?.email||"",roles:["Cast"],roleGroups:["cast"]});
+    pendingCast += 1;
   }
   const activeOffers = new Set((offerRows?.data ?? []).filter(offer=>offer.status!=="superseded").map(offer=>offer.id));
   const planResponses = ((responseRows?.data ?? []) as unknown as CompanyAvailabilityResponse[]).filter(response=>response.source_type!=="casting_offer"||activeOffers.has(response.source_id));
@@ -369,7 +377,7 @@ export default async function OperationsPage({ params, searchParams }: {
         <p className="muted">This list comes straight from Schedule &amp; Conflicts. Change dates there, not here. Press “Add calls” to choose who is called on a day. Nothing is shown to participants until you publish it.</p></div>
         <Link className="button secondary" href={`/projects/${projectId}/conflicts`}>Edit production schedule</Link></div>
       {(responseRows?.error || assignmentRows?.error || windowRows?.error) ? <p className="setup-warning">Availability could not be loaded: {(responseRows?.error ?? assignmentRows?.error ?? windowRows?.error)?.message}</p> :
-        <p className="muted">Colors use {[...castPeople.values()].filter(person=>person.roleGroups.includes("cast")).length} cast members and {planResponses.length} submitted availability answers.</p>}
+        <p className="muted">Colors use {[...castPeople.values()].filter(person=>person.roleGroups.includes("cast")).length} cast members{pendingCast ? ` (${pendingCast} accepted, not yet released)` : ""} and {planResponses.length} submitted availability answers.</p>}
       {!planDays.length ? <p className="empty-state">No production schedule yet. Add your rehearsal days and show dates under Schedule &amp; Conflicts and they will appear here.</p> :
       <div className="compact-list">{upcomingPlan.slice(0,60).map(day=>{
         const done = occurrenceHasEvent(day,eventStarts);
