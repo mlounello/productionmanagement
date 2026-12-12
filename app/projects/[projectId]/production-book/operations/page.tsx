@@ -101,7 +101,8 @@ function ScheduleForm({ project, audiences, canPublish, zone, event }: {
     </div>}
     <label className="field"><span>Rehearsal objectives</span><textarea name="objectives" maxLength={4000} defaultValue={event?.rehearsal_objectives}/></label>
     <label className="field"><span>Scenes, acts, or material</span><input name="material" maxLength={2000} defaultValue={event?.material}/></label>
-    <fieldset><legend>Limit to audiences</legend>
+    <fieldset><legend>Who can see this event?</legend>
+      <p className="muted">For events without calls, like a production meeting or “scenic designs due,” tick the groups that should see it. If you tick none, nobody sees it. Events with calls are shown to the people called.</p>
       {audiences.map(audience => <label key={audience.id} className="checkline">
         <input name="audienceId" type="checkbox" value={audience.id} defaultChecked={event?.audience_ids.includes(audience.id)}/>{audience.name}
       </label>)}
@@ -448,7 +449,7 @@ export default async function OperationsPage({ params, searchParams }: {
         {upcomingPlan.length > 60 && <p className="muted">Showing the next 60 days.</p>}</div>}
     </section>}
     {tab === "schedule" && <div className="grid two">
-      <section className="panel"><h2>Add a one-off event</h2><p className="muted">For events that are not part of your production schedule, such as a fitting or a guest visit. Times use {zone}.</p><datalist id="production-event-types">{["Rehearsal","Production Meeting","Fitting","Tech","Dress","Performance","Work Call","Load-In","Strike"].map(kind => <option key={kind} value={kind}/>)}</datalist>
+      <section className="panel"><h2>Add a one-off event</h2><p className="muted">For events that are not part of your production schedule, such as a fitting or a guest visit. Times use {zone}.</p><datalist id="production-event-types">{["Rehearsal","Production Meeting","Design Deadline","Due Date","Fitting","Tech","Dress","Performance","Work Call","Load-In","Strike"].map(kind => <option key={kind} value={kind}/>)}</datalist>
         <ScheduleForm project={projectId} audiences={audiences.filter(a=>a.active)} canPublish={Boolean(canPublish.data)} zone={zone}/>
       </section>
       <section className="panel"><h2>Schedule</h2>
