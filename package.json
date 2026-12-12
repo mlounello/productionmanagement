@@ -62,7 +62,8 @@
     "test:production-day-status": "node --experimental-strip-types --test scripts/production-day-status.test.ts",
     "test:production-call-targets": "node --experimental-strip-types --test scripts/production-call-targets.test.ts",
     "test:production-book-device": "node --experimental-strip-types --test scripts/production-book-device.test.ts",
-    "test:production-book-pending": "node --experimental-strip-types --test scripts/production-book-pending-changes.test.ts"
+    "test:production-book-pending": "node --experimental-strip-types --test scripts/production-book-pending-changes.test.ts",
+    "test:production-book-call-visibility": "node --experimental-strip-types --test scripts/production-book-call-visibility.test.ts"
   },
   "dependencies": {
     "@fullcalendar/daygrid": "^6.1.20",

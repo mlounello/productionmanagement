@@ -140,8 +140,8 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
             <a className="button" href={href(participant && myCalls.length ? "my-calls" : "schedule")}>{participant && myCalls.length ? "Open My Calls" : "Open the schedule"}</a>
           </section>}
           {contact && <section className="book-help-card">
-            <h2>Need help?</h2><p>If you’re running late, can’t attend, or aren’t sure where to go, tell the production team.</p>
-            <a className="button secondary" href={`mailto:${contact}`}>Email the production team</a>
+            <h2>Need help?</h2><p>If you’re running late, can’t attend, or aren’t sure where to go, tell the production manager.</p>
+            <a className="button secondary" href={`mailto:${contact}`}>Email the production manager</a>
           </section>}
         </div>}
         {pendingActionsPanel}
@@ -203,7 +203,7 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
             {sheet.announcements.map(item=><div key={item.id}><strong>{item.title}</strong><p className="book-prose">{item.body}</p></div>)}
           </>}
           {sheet.resources.length>0 && <ul>{sheet.resources.map(resource=><li key={resource.id}><a href={resource.url} target="_blank" rel="noreferrer">{resource.name}</a></li>)}</ul>}
-          {contact && <p><a href={`mailto:${contact}`}>Contact the production team</a></p>}
+          {contact && <p><a href={`mailto:${contact}`}>Contact the production manager</a></p>}
           {live && <p><a href={`/production-book/${token}/download.pdf?sheet=${sheet.id}`}>Download revision PDF</a></p>}
         </details>)}
         {!callSheets.length && !linksFor("call-sheets").length && <p className="muted">No daily call sheets have been published.</p>}
@@ -225,7 +225,7 @@ export async function ParticipantBookView({token="",view="home",ack,preview}: {t
     </div>
     <footer className="participant-book-footer"><strong>{project.title}</strong>
       {live && data.link.scope_type === "person" && <DeviceControls token={token} forget={forgetThisDeviceAction}/>}
-      {contact && <a href={`mailto:${contact}`}>Email the production team</a>}
+      {contact && <a href={`mailto:${contact}`}>Email the production manager</a>}
     </footer>
   </div>;
 }

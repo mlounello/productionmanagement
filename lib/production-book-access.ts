@@ -2,6 +2,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin";
 import { callTargetsPerson, hashProductionBookToken, isUsableAccessLink } from "@/lib/production-book";
 import { confirmedProductionName } from "@/lib/production-display-name";
 import { primaryCalls } from "@/lib/production-operations";
+import { eventVisibleThroughCalls } from "@/lib/production-book-call-visibility";
 import { effectiveModuleModes } from "@/lib/production-book-modules";
 
 import { resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
@@ -73,8 +74,7 @@ async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>,
     visibleTo, departments, personId: link.person_id,
   }));
   const visibleAnnouncements=(announcements??[]).filter(a=>(!a.expires_at||new Date(a.expires_at).getTime()>now)&&visibleTo(a.audience_ids)&&(link.person_id?!a.person_ids?.length||a.person_ids.includes(link.person_id):!a.person_ids?.length)&&(link.person_id?!a.department||departments.has(a.department):!a.department));
-  const visibleEvents=sections.has("schedule") || sections.has("call-sheets") ? (eventDetails??[]).filter(e=>visibleTo(e.audience_ids)) : [];
-  const eventIds=new Set(visibleEvents.map(e=>e.calendar_item_id));
+  const eventCandidates=sections.has("schedule") || sections.has("call-sheets") ? (eventDetails??[]).filter(e=>visibleTo(e.audience_ids)) : [];
   const canSeeCall = (c: {target_type:string;target_id:string|null;target_key:string}) => {
     if (link.person_id) return callTargetsPerson(c,{personId:link.person_id,roleIds,roleGroups,departments,audienceIds});
     if (c.target_type === "production") return true;
@@ -84,6 +84,11 @@ async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>,
     return (c.target_type === "role_group" && Boolean(audience?.role_groups?.includes(c.target_key))) ||
       (c.target_type === "department" && Boolean(audience?.departments?.includes(c.target_key)));
   };
+  // An event with calls is shown only to people those calls are for (so a Cast-only call is not shown to Crew).
+  const callsByEvent = new Map<string, NonNullable<typeof calls>>();
+  for (const call of calls ?? []) callsByEvent.set(call.calendar_item_id, [...(callsByEvent.get(call.calendar_item_id) ?? []), call]);
+  const visibleEvents = eventCandidates.filter(e => eventVisibleThroughCalls(callsByEvent.get(e.calendar_item_id) ?? [], canSeeCall));
+  const eventIds=new Set(visibleEvents.map(e=>e.calendar_item_id));
   const matchingCalls=(calls??[]).filter(c=>eventIds.has(c.calendar_item_id) && canSeeCall(c));
   const scopedCalls = link.person_id ? primaryCalls(matchingCalls) : matchingCalls;
   const visibleSheets = sections.has("call-sheets") ? (callSheets ?? []).filter(sheet => visibleTo(sheet.audience_ids)).map(sheet => {
