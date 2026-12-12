@@ -662,7 +662,7 @@ export default async function OperationsPage({ params, searchParams }: {
           return <details className="assignment-card" key={person.id}><summary>{person.full_name}</summary>
             <form className="stacked-form" action={saveContactSharingAction}>
               <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="personId" value={person.id}/>
-              <label className="checkline"><input type="checkbox" name="shareEmail" defaultChecked={Boolean(sharing?.share_email)}/>Share email</label>
+              <label className="checkline"><input type="checkbox" name="shareEmail" defaultChecked={Boolean(sharing?.share_email)}/>Share email <small>(email is always shown on the face sheet; this box has no effect on it)</small></label>
               <label className="checkline"><input type="checkbox" name="sharePhone" defaultChecked={Boolean(sharing?.share_phone)}/>Share phone</label>
               <fieldset><legend>Limit to audiences</legend><small>Leave empty to share the selected fields with all directory viewers.</small>
                 {audiences.filter(a=>a.active).map(audience=><label className="checkline" key={audience.id}>

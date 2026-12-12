@@ -112,13 +112,12 @@ async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>,
       if (!person || !role) continue;
       const name = confirmedProductionName(person);
       if (!name) continue;
-      const consent = directoryConsent.get(person.id);
-      const canShowContact = consent && visibleTo(consent.audience_ids);
       const key = `${role.role_group}:${person.id}`;
       const entry = directory.get(key) ?? {
         id:person.id,group:role.role_group,name,
         roles:[], headshot:person.publicity_headshot_url,
-        email:canShowContact && consent.share_email ? person.email : undefined,
+        // Email is listed for everyone (it is in the Siena directory). Only phone numbers need consent.
+        email:person.email || undefined,
       };
       if (role.name && !entry.roles.includes(role.name)) entry.roles.push(role.name);
       directory.set(key,entry);
