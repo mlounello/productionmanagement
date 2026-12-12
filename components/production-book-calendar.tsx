@@ -14,6 +14,10 @@ export function ProductionBookCalendar({ events, planned = [], zone }: {
   events: Array<{id:string; title:string; start:string; end?:string; canceled:boolean; tone?:Tone; status?:string}>;
   planned?: Array<{id:string; title:string; start:string; end?:string; tone:Tone; status:string}>; zone:string;
 }) {
+  // Open on the next upcoming day (event or schedule day); if everything is past, the most recent one.
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const dates = [...events, ...planned].map(item => item.start).sort();
+  const startDate = dates.find(date => date.slice(0, 10) >= todayKey) ?? dates[dates.length - 1];
   return <div className="panel">
     <h2>Production calendar</h2>
     <p className="muted">Calendar times use {zone}. An outlined day is on your production schedule and has no calls yet; a filled day has calls added. Select a day to continue.</p>
@@ -26,7 +30,7 @@ export function ProductionBookCalendar({ events, planned = [], zone }: {
     <FullCalendar
       plugins={[dayGridPlugin,timeGridPlugin]}
       timeZone="UTC"
-      initialDate={(events[0] ?? planned[0])?.start}
+      initialDate={startDate}
       initialView="dayGridMonth"
       headerToolbar={{left:"prev,next today",center:"title",right:"dayGridMonth,timeGridWeek,timeGridDay"}}
       height="auto"
