@@ -1,3 +1,4 @@
+import { OneOffConflictCheck } from "@/components/one-off-conflict-check";
 import { productionRosterName } from "@/lib/production-display-name";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -74,8 +75,8 @@ function CallReview({review,zone}: {review:BookCallReview;zone:string}) {
   })}</ul>;
 }
 
-function ScheduleForm({ project, audiences, canPublish, zone, event, newDate }: {
-  newDate?: string; project: string; audiences: Audience[]; canPublish: boolean; zone: string; event?: Schedule;
+function ScheduleForm({ project, audiences, canPublish, zone, event, newDate, conflictPeople }: {
+  conflictPeople?: Record<string, ConflictPerson[]>; newDate?: string; project: string; audiences: Audience[]; canPublish: boolean; zone: string; event?: Schedule;
 }) {
   const start = productionDateTime(event?.starts_at ?? null, zone);
   const end = productionDateTime(event?.ends_at ?? null, zone);
@@ -109,6 +110,7 @@ function ScheduleForm({ project, audiences, canPublish, zone, event, newDate }: 
         <input name="audienceId" type="checkbox" value={audience.id} defaultChecked={event?.audience_ids.includes(audience.id)}/>{audience.name}
       </label>)}
     </fieldset>
+    {conflictPeople && <OneOffConflictCheck peopleByDate={conflictPeople} audiences={audiences.map(audience=>({id:audience.id,name:audience.name,roleGroups:audience.role_groups,departments:audience.departments}))}/>}
     <label className="field"><span>Publication</span><select name="status" defaultValue={event?.publication_status ?? "draft"}>
       {(!event || event.publication_status === "draft") && <option value="draft">Draft</option>}
       {canPublish && <><option value="published">Published</option>{event && <option value="canceled">Canceled</option>}</>}
@@ -413,6 +415,15 @@ export default async function OperationsPage({ params, searchParams }: {
     panelDays.push({id:day.key,eventId:null,windowId:day.key.split(":")[0],date:day.date,title:day.title,start:day.start,end:day.end,
       tone:summary?.tone ?? "none",status:summary?.label ?? "No availability answers yet",people:dayPeople.get(day.key) ?? [],calls:[]});
   }
+  const conflictPeopleByDate: Record<string, ConflictPerson[]> = {};
+  for (const day of planDays) {
+    const list = conflictPeopleByDate[day.date] ?? (conflictPeopleByDate[day.date] = []);
+    for (const person of dayPeople.get(day.key) ?? []) {
+      const existing = list.find(item => item.id === person.id);
+      if (!existing) list.push(person);
+      else if (person.status === "unavailable" && existing.status !== "unavailable") Object.assign(existing, person);
+    }
+  }
   const callChoices = {
     roleGroups:[...new Set(roleList.map(role=>role.role_group).filter(Boolean))].sort(),
     departments:[...new Set(roleList.map(role=>role.department ?? "").filter(Boolean))].sort(),
@@ -463,7 +474,7 @@ export default async function OperationsPage({ params, searchParams }: {
     </section>}
     {tab === "schedule" && <div className="grid two">
       <section className="panel" id="one-off"><h2>Add a one-off event</h2><p className="muted">For events that are not part of your production schedule, such as a fitting or a guest visit. Times use {zone}.</p><datalist id="production-event-types">{["Rehearsal","Production Meeting","Design Deadline","Due Date","Fitting","Tech","Dress","Performance","Work Call","Load-In","Strike"].map(kind => <option key={kind} value={kind}/>)}</datalist>
-        <ScheduleForm project={projectId} audiences={audiences.filter(a=>a.active)} canPublish={Boolean(canPublish.data)} zone={zone} newDate={/^\d{4}-\d{2}-\d{2}$/.test(query.newDate ?? "") ? query.newDate : undefined}/>
+        <ScheduleForm project={projectId} conflictPeople={conflictPeopleByDate} audiences={audiences.filter(a=>a.active)} canPublish={Boolean(canPublish.data)} zone={zone} newDate={/^\d{4}-\d{2}-\d{2}$/.test(query.newDate ?? "") ? query.newDate : undefined}/>
       </section>
       <section className="panel"><h2>Schedule</h2>
         <form className="form-row"><input type="hidden" name="tab" value="schedule"/>
@@ -675,8 +686,27 @@ export default async function OperationsPage({ params, searchParams }: {
                 defaultChecked={(a as unknown as {sections?:string[]}).sections?.includes(row.id)} aria-label={`${a.name} can see ${row.label}`}/><span className="sr-only">{a.name} can see {row.label}</span></label></td>)}
               <td>{editorsFor(row.permissions).length ? editorsFor(row.permissions).join(", ") : <span className="muted">Project managers and producers</span>}</td></tr>)}
           </tbody></table></div>
-          <p className="muted">To add or remove an editor, use Staff access below. Project managers and producers can always edit.</p>
-          <button type="submit">Save who sees each section</button></form>
+                    <button type="submit">Save who sees each section</button></form>
+      </section>}
+      {canSettings.data && memberNames.size > 0 && <section className="panel" id="who-edits-each-section">
+        <div className="section-heading"><div><p className="eyebrow">Editors</p><h2>Who can edit each section</h2>
+          <p className="muted">Editors can change a section’s content. They don’t need to be project managers. Project managers and producers can always edit everything.</p></div></div>
+        <div className="table-scroll"><table className="data-table"><thead><tr><th scope="col">Section</th><th scope="col">Editors</th><th scope="col">Add an editor</th></tr></thead><tbody>
+          {moduleRows.map(row=>{
+            const editorIds=[...new Set((grants?.data ?? []).filter(g=>row.permissions.includes(g.permission)).map(g=>g.user_id))];
+            return <tr key={row.id}><th scope="row">{row.label}</th>
+              <td>{editorIds.length ? <ul className="compact-list">{editorIds.map(id=><li key={id}><strong>{memberNames.get(id) ?? "Inactive member"}</strong>
+                <form action={changeBookPermissionAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="userId" value={id}/><input type="hidden" name="intent" value="revoke"/>
+                  {row.permissions.map(permission=><input key={permission} type="hidden" name="permission" value={permission}/>)}
+                  <button className="secondary" aria-label={`Remove ${memberNames.get(id) ?? "this editor"} as an editor of ${row.label}`}>Remove</button></form></li>)}</ul>
+                : <span className="muted">No extra editors yet</span>}</td>
+              <td><form action={changeBookPermissionAction} className="inline-form"><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="intent" value="grant"/>
+                {row.permissions.map(permission=><input key={permission} type="hidden" name="permission" value={permission}/>)}
+                <label className="field"><span className="sr-only">Person to add as editor of {row.label}</span>
+                  <select name="userId">{[...memberNames].filter(([id])=>!editorIds.includes(id)).map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+                <button>Add editor</button></form></td></tr>;
+          })}
+        </tbody></table></div>
       </section>}
       {canSettings.data && <section className="panel"><h2>Staff access</h2>
         <p className="muted">Choose from active project members. Project managers and producers retain their built-in access.</p>

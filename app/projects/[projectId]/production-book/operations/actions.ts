@@ -255,20 +255,21 @@ export async function saveBookReportConfigurationAction(data: FormData) {
 
 export async function changeBookPermissionAction(data: FormData) {
   const { project, db, user } = await context(data,"manage_book","settings");
-  const input = z.object({userId:uuid,permission:z.enum(bookEditorPermissions),intent:z.enum(["grant","revoke"])}).safeParse({
-    userId:field(data,"userId"),permission:field(data,"permission"),intent:field(data,"intent"),
+  const permissionValues = data.getAll("permission").map(value => String(value)).filter(Boolean);
+  const input = z.object({userId:uuid,permissions:z.array(z.enum(bookEditorPermissions)).min(1).max(6),intent:z.enum(["grant","revoke"])}).safeParse({
+    userId:field(data,"userId"),permissions:permissionValues,intent:field(data,"intent"),
   });
   if (!input.success) finish(project,"settings","Choose a project member and a permission.",true);
-  const {userId,permission,intent} = input.data;
+  const {userId,permissions,intent} = input.data;
   if (intent === "grant") {
     const {data:member} = await db.from("project_memberships").select("user_id").eq("project_id",project).eq("user_id",userId).eq("active",true).limit(1).maybeSingle();
     if (!member) finish(project,"settings","Add this user as an active project member before assigning Production Book access.",true);
   }
   const result = intent === "grant"
-    ? await db.from("production_book_permissions").upsert({project_id:project,user_id:userId,permission,granted_by:user.id},{onConflict:"project_id,user_id,permission",ignoreDuplicates:true})
-    : await db.from("production_book_permissions").delete().eq("project_id",project).eq("user_id",userId).eq("permission",permission);
+    ? await db.from("production_book_permissions").upsert(permissions.map(permission => ({project_id:project,user_id:userId,permission,granted_by:user.id})),{onConflict:"project_id,user_id,permission",ignoreDuplicates:true})
+    : await db.from("production_book_permissions").delete().eq("project_id",project).eq("user_id",userId).in("permission",permissions);
   if (result.error) finish(project,"settings","Could not change this Production Book permission.",true);
-  finish(project,"settings",intent === "grant" ? "Production Book permission granted." : "Explicit Production Book permission removed.");
+  finish(project,"settings",intent === "grant" ? "Editor added." : "Editor removed.");
 }
 
 export async function saveBookPresetAction(data: FormData) {
