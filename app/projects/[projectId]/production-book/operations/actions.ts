@@ -111,15 +111,23 @@ export async function saveAudienceAction(data: FormData) {
   const { project, db } = await context(data,"manage_audiences","settings");
   const input = z.object({
     id: uuid.optional(), name: z.string().min(1).max(120),
-    slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80),
+    slug: z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80).optional(),
     groups: z.array(z.string().regex(/^[a-z0-9_]+$/).max(80)).max(50),
     departments: z.array(z.string().min(1).max(120)).max(50),
     sections: z.array(z.enum(bookSections)).max(bookSections.length),
-  }).safeParse({ id: field(data,"audienceId") || undefined, name: field(data,"name"), slug: field(data,"slug"),
-    groups: field(data,"roleGroups").split(",").map(value => value.trim()).filter(Boolean),
-    departments: field(data,"departments").split(",").map(value=>value.trim()).filter(Boolean), sections: data.getAll("section") });
-  if (!input.success) finish(project,"settings","Check the audience name, slug, and role group names.",true);
-  const { id, name, slug, groups, departments, sections } = input.data;
+  }).safeParse({ id: field(data,"audienceId") || undefined, name: field(data,"name"), slug: field(data,"slug") || undefined,
+    groups: data.getAll("roleGroup").map(value => String(value)), departments: data.getAll("department").map(value => String(value)), sections: data.getAll("section") });
+  if (!input.success) finish(project,"settings","Check the audience name and address ending.",true);
+  const { id, name, groups, departments, sections } = input.data;
+  let slug = input.data.slug;
+  if (!slug) {
+    // Make the address ending from the name, adding -2, -3 … if another audience already uses it.
+    const base = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 70) || "group";
+    const { data: taken } = await db.from("production_book_audiences").select("slug").eq("project_id", project);
+    const used = new Set((taken ?? []).map(row => row.slug));
+    slug = base;
+    for (let n = 2; used.has(slug); n += 1) slug = `${base}-${n}`;
+  }
   const row = { name, slug, role_groups: groups, departments, sections, active: field(data,"active") === "on" };
   const result = id
     ? await db.from("production_book_audiences").update(row).eq("project_id", project).eq("id",id).select("id").maybeSingle()

@@ -178,16 +178,27 @@ function MeetingForm({ project, canPublish, events, meeting }: {
   </form>;
 }
 
-function AudienceForm({ project, audience }: { project: string; audience?: Audience }) {
+const humanGroup = (group: string) => group.replace(/[_-]+/g, " ").replace(/\b\w/g, char => char.toUpperCase());
+function PickList({ legend, name, options, selected, empty }: { legend: string; name: string; options: Array<{ value: string; label: string }>; selected: string[]; empty: string }) {
+  const chosen = options.filter(option => selected.includes(option.value));
+  return <details className="pick-list"><summary><strong>{legend}</strong> <span className="muted">{chosen.length ? chosen.map(option => option.label).join(", ") : "None selected"}</span></summary>
+    {options.length ? options.map(option => <label className="checkline" key={option.value}>
+      <input type="checkbox" name={name} value={option.value} defaultChecked={selected.includes(option.value)}/>{option.label}</label>) : <p className="muted">{empty}</p>}
+  </details>;
+}
+function AudienceForm({ project, audience, groupOptions, departmentOptions }: { project: string; audience?: Audience; groupOptions: string[]; departmentOptions: string[] }) {
   return <form action={saveAudienceAction} className="stacked-form">
     <input type="hidden" name="projectId" value={project}/>
     {audience && <input type="hidden" name="audienceId" value={audience.id}/>}
     <div className="form-row">
       <label className="field"><span>Audience name</span><input name="name" required defaultValue={audience?.name}/></label>
-      <label className="field"><span>Book address ending</span><input name="slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" defaultValue={audience?.slug} placeholder="wardrobe-crew"/>{audience && <small>Changing this ending changes the group’s shareable address.</small>}</label>
+      <label className="field"><span>Book address ending</span><input name="slug" pattern="[a-z0-9]+(-[a-z0-9]+)*" defaultValue={audience?.slug} placeholder="Leave blank to make one from the name"/>{audience ? <small>Changing this ending changes the group’s shareable address.</small> : <small>Optional. Lowercase letters, numbers and dashes.</small>}</label>
     </div>
-    <label className="field"><span>Role groups, separated by commas</span><input name="roleGroups" defaultValue={audience?.role_groups.join(", ")}/></label>
-    <label className="field"><span>Departments, separated by commas</span><input name="departments" defaultValue={audience?.departments.join(", ")}/></label>
+    <PickList legend="Role groups" name="roleGroup" selected={audience?.role_groups ?? []} empty="No role groups are used in this show yet."
+      options={[...new Set([...groupOptions, ...(audience?.role_groups ?? [])])].sort().map(value => ({ value, label: humanGroup(value) }))}/>
+    <p className="muted">Everyone with a role in a ticked group is in this audience, such as Directorial Team.</p>
+    <PickList legend="Departments" name="department" selected={audience?.departments ?? []} empty="No departments are set on this show’s roles yet."
+      options={[...new Set([...departmentOptions, ...(audience?.departments ?? [])])].sort().map(value => ({ value, label: value }))}/>
     <fieldset><legend>Visible sections</legend>{bookSections.map(section => <label className="checkline" key={section}>
       <input type="checkbox" name="section" value={section} defaultChecked={audience?.sections.includes(section) ?? true}/>{section.replace("-", " ")}
     </label>)}</fieldset>
@@ -620,9 +631,9 @@ export default async function OperationsPage({ params, searchParams }: {
         <Link href={`/projects/${projectId}/production-book/manage/access`}>Review participant access</Link>
       </section>}
       {canAudience.data && <section className="panel" id="audience-configuration"><h2>Audience configuration</h2>
-        <details className="assignment-card"><summary>New audience</summary><AudienceForm project={projectId}/></details>
+        <details className="assignment-card"><summary>New audience</summary><AudienceForm project={projectId} groupOptions={callChoices.roleGroups} departmentOptions={callChoices.departments}/></details>
         {audiences.map(audience=><details key={audience.id} className="assignment-card"><summary>{audience.name} · {audience.active ? "Active" : "Inactive"}</summary>
-          <AudienceForm project={projectId} audience={audience}/>
+          <AudienceForm project={projectId} audience={audience} groupOptions={callChoices.roleGroups} departmentOptions={callChoices.departments}/>
           <form action={saveAudienceMembersAction} className="stacked-form">
             <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="audienceId" value={audience.id}/>
             <label className="field"><span>Additional individual members</span>
