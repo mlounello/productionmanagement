@@ -23,7 +23,12 @@ Long staff navigation; no checklist or status; no help text; audiences not tied 
 | Schedule | Reads the Setup production schedule; one-click draft event per day; one-offs separate |
 | Calendar | Outlined = no calls, filled = calls added; green / gold / red from submitted availability; conflict counts per day |
 | Calls | Slide-out on the calendar; multi-group; start and end; edit; delete; live conflict warning |
-| Conflicts | Warning before first publish; Conflict attendance status |
+| Conflicts | Warning before first publish; Conflict attendance status; live conflict check inside the one-off event form (date and group level) |
+| Events | Publish and Delete-draft buttons in the day panel; one-off event button and empty-day click on the calendar; all-day events (stored 00:00-23:59 in the production time zone, shown as All day, emitted as all-day calendar entries) |
+| Visibility | An event with calls shows only to the people called; an event with no calls shows only to the audiences ticked on it. Announcements, resources and call sheets with no audience (and no person or department) show to nobody |
+| Face sheet | Lists everyone working on the production (confirmed names only); email and phone still require each person's consent |
+| Audiences | Role groups and departments are tick-lists, address ending optional |
+| Editors | Add or remove per-section editors inline in Settings |
 | Notices | Red banner when published events changed since last emailed; sending stays manual |
 | Modules | Four-way mode per section; per-section visibility matrix |
 | Settings | Copy setup from a previous production (config only); setup wizard panel |
@@ -61,8 +66,8 @@ See `HOW-TO.md` (also in the app under How-to guides).
 Files changed outside the Book itself: the project setup page (adds a panel only), the shared hint component, and the existing reminders cron route (now also calls the automatic call-sheet job, which does nothing unless `ENABLE_AUTO_CALL_SHEETS=true`). No change to auditions, casting, role acceptance, onboarding, auth, middleware, or Theatre Budget. Full regression with real accounts has **not** been run.
 
 ## 11. Outstanding issues
-- Live conflict check inside the one-off event form (the calls panel has it).
-- Editing "who can edit" per section inline (listed; edit in Staff access).
+- The one-off conflict check compares the date only (not the time), covers production-schedule dates only, and cannot resolve audiences made of hand-picked people.
+- Items published earlier with no audience stop showing to participants after the merge. Run the read-only query in the pull request before merging and assign each result.
 - Persistent account sign-in (B3), blocked on the duplicate-account query and hosted "Confirm email" setting.
 - Conflict counts cover accepted Cast only; "Calls added" matches on date and start time.
 - If an automatic call-sheet email batch fails after the sheet is created, staff must send the notice manually (off by default).

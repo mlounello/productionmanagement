@@ -24,6 +24,14 @@ Use the **branch preview** (Vercel → Deployments → the newest one built from
 | 13 | After publishing and changing an event, open Book Overview | Red **"not sent yet"** banner (needs email updates on in Book settings) |
 | 14 | Book settings → Participant modules: view only | Four choices. **Don't save** unless you want participants to see the change |
 
+| 14a | Click a day with an event that is still a draft → **Publish this day** | Asks you to tick the conflicts box if needed. The day then shows in Preview as Cast |
+| 14b | Click an empty day, or press **Add a one-off event** | The one-off form opens. Tick **All-day event** for deadlines like "Lighting plans due" |
+| 14c | One-off form: pick a rehearsal day and tick Cast | The Conflict check box lists people who reported a conflict that date |
+| 14d | Settings → **Who can edit each section**: add, then remove a test editor | Saves each time. Project managers always keep access |
+| 14e | Add an announcement, resource or call sheet with **no** audience, then Preview as Cast | It does **not** appear until an audience is assigned |
+| 14f | Book settings → New audience: tick role groups and departments from the lists | No typing needed. Address ending can stay blank |
+| 14g | Preview as Crew, open Face sheet | Everyone with a confirmed name appears, not only Crew |
+
 ## Part 3 — What a cast member experiences
 | # | Do this | You should see |
 |---|---|---|
