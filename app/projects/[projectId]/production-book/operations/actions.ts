@@ -11,6 +11,8 @@ import { productionBookTemplate, productionBookTemplateVersion } from "@/lib/pro
 import { bookReportDefaults } from "@/lib/production-report-fields";
 import { bookEditorPermissions, bookReportTypes, bookSections, eventDates } from "@/lib/production-operations";
 import { productionSchedulePattern } from "@/lib/production-schedule-pattern";
+import { needsConflictAcknowledgement, reportedConflicts, type BookCallReview } from "@/lib/production-call-review";
+import { productionDateTime } from "@/lib/production-operations";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 
 const uuid = z.string().uuid();
@@ -50,6 +52,20 @@ export async function saveScheduleAction(data: FormData) {
   if (!input.success) finish(project,"schedule","Enter a title, date, valid times, and up to 52 occurrences.",true);
   const { id, date, pattern, count, ...payload } = input.data;
   const target = field(data,"operation") === "duplicate" ? undefined : id;
+  let wasPublished = false;
+  let conflictCount = 0;
+  const zone = (await db.from("projects").select("production_timezone").eq("id",project).maybeSingle()).data?.production_timezone ?? "America/New_York";
+  if (target && payload.status === "published") {
+    const before = await db.from("production_schedule_details").select("publication_status").eq("project_id",project).eq("calendar_item_id",target).maybeSingle();
+    wasPublished = before.data?.publication_status === "published";
+    const review = await db.rpc("book_schedule_call_review",{target_project:project,target_event:target});
+    conflictCount = review.data ? reportedConflicts(review.data as BookCallReview, iso=>productionDateTime(iso,zone)).length : 0;
+    // Speed bump on first publication only. Once acknowledged, publishing always proceeds.
+    if (needsConflictAcknowledgement({wasPublished,publishing:true,conflictCount,acknowledged:data.get("acknowledgeConflicts")==="on"})) {
+      const search = new URLSearchParams({tab:"schedule",reviewEvent:target,error:`${conflictCount} ${conflictCount===1?"person has":"people have"} a reported conflict. Review them below, then tick "I have reviewed any reported conflicts" and publish again.`});
+      redirect(`/projects/${project}/production-book/operations?${search}#call-review`);
+    }
+  }
   const dates = eventDates(date, target ? "once" : pattern,count);
   const { error } = await db.rpc("save_book_events", {
     target_project: project, target_event: target ?? null, payload, local_dates: dates,
@@ -295,7 +311,7 @@ export async function setBookEmailUpdatesAction(data: FormData) {
 export async function saveBookAttendanceAction(data: FormData) {
   const {project,db,user} = await context(data,"manage_reports","attendance");
   const event = uuid.safeParse(field(data,"eventId"));
-  const allowed = z.enum(["unmarked","present","late","excused","absent","released_early"]);
+  const allowed = z.enum(["unmarked","present","late","excused","absent","conflict","released_early"]);
   if (!event.success) finish(project,"attendance","Choose a production event.",true);
   const entries = [...data.entries()].filter(([key,value])=>key.startsWith("attendance:") && value !== "");
   if (!entries.length || entries.length > 500) finish(project,"attendance","Choose at least one attendance status.",true);
@@ -307,9 +323,17 @@ export async function saveBookAttendanceAction(data: FormData) {
     project_id:project,calendar_item_id:event.data,person_id:row.personId,status:row.status,
     recorded_by:user.id,recorded_at:new Date().toISOString(),
   }));
-  const {error} = await db.from("production_attendance").upsert(rows,{onConflict:"calendar_item_id,person_id"});
+  // "Conflict" is saved separately: until migration 202612120300 is applied the database rejects it, and that
+  // must never lose the other marks on the sheet.
+  const usual = rows.filter(row=>row.status!=="conflict");
+  const conflictRows = rows.filter(row=>row.status==="conflict");
+  const {error} = usual.length ? await db.from("production_attendance").upsert(usual,{onConflict:"calendar_item_id,person_id"}) : {error:null};
+  const conflictResult = conflictRows.length && !error ? await db.from("production_attendance").upsert(conflictRows,{onConflict:"calendar_item_id,person_id"}) : {error:null};
+  const message = error ? "Attendance could not be saved for this event."
+    : conflictResult.error ? (conflictResult.error.code==="23514" ? "Saved, except \"Conflict\" marks: that status needs a pending database update. Use Excused absence for now." : "Saved, except the \"Conflict\" marks, which could not be saved.")
+    : "Attendance saved.";
   const search = new URLSearchParams({tab:"attendance",meetingEvent:event.data,
-    [error ? "error" : "success"]:error ? "Attendance could not be saved for this event." : "Attendance saved."});
+    [error || conflictResult.error ? "error" : "success"]:message});
   redirect(`/projects/${project}/production-book/operations?${search}`);
 }
 

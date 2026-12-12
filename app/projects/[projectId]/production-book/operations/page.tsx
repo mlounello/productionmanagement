@@ -9,7 +9,7 @@ import { ProductionBookNoticeForm } from "@/components/production-book-notice-fo
 import { requireUser } from "@/lib/auth";
 import { productionBookTemplate, productionBookTemplateVersion } from "@/lib/production-book-template";
 import { bookReportDefaults, reportDepartments } from "@/lib/production-report-fields";
-import { reviewCallAvailability, type BookCallReview } from "@/lib/production-call-review";
+import { reportedConflicts, reviewCallAvailability, type BookCallReview } from "@/lib/production-call-review";
 import { bookEditorPermissions, bookReportTypes, bookSections, productionDateTime } from "@/lib/production-operations";
 import { formatGroupCallOffset, productionSchedulePattern } from "@/lib/production-schedule-pattern";
 import { showKindLabels, showPhaseLabels } from "@/lib/production-show-running";
@@ -32,13 +32,14 @@ type Person = { id: string; full_name: string };
 type CallFilter = {people:Person[];departments:string[];event_ids:string[]};
 type SignInPerson = {person_id:string;full_name:string;status:string|null;is_called:boolean;call_at:string|null};
 
-function SignInRow({person,zone}: {person:SignInPerson;zone:string}) {
+function SignInRow({person,zone,reported}: {person:SignInPerson;zone:string;reported?:string[]}) {
   return <label className="field">
     <span>{person.full_name}{person.call_at ? ` · Call ${productionDateTime(person.call_at,zone).replace("T"," ")}` : ""}</span>
+    {reported && reported.length > 0 && <small className="setup-warning">Reported conflict · {reported.join(" · ")}</small>}
     <select name={`attendance:${person.person_id}`} defaultValue={person.status ?? ""}>
       <option value={person.status === null ? "" : "unmarked"}>Unmarked</option><option value="present">Present</option>
-      <option value="late">Late</option><option value="excused">Excused</option><option value="absent">Absent</option>
-      <option value="released_early">Released early</option>
+      <option value="late">Late</option><option value="excused">Excused absence</option><option value="absent">Unexcused absence</option>
+      <option value="conflict">Conflict</option><option value="released_early">Released early</option>
     </select>
   </label>;
 }
@@ -101,6 +102,10 @@ function ScheduleForm({ project, audiences, canPublish, zone, event }: {
       {(!event || event.publication_status === "draft") && <option value="draft">Draft</option>}
       {canPublish && <><option value="published">Published</option>{event && <option value="canceled">Canceled</option>}</>}
     </select></label>
+    {event && canPublish && event.publication_status === "draft" && <label className="checkline">
+      <input type="checkbox" name="acknowledgeConflicts"/>I have reviewed any reported conflicts for this event
+      <small> If people called to this event have reported conflicts, publishing asks you to review them first.</small>
+    </label>}
     <div className="top-actions"><button>{event ? "Save event" : "Add to schedule"}</button>
       {event && <button className="secondary" name="operation" value="duplicate">Save as a new event</button>}
     </div>
@@ -231,10 +236,14 @@ export default async function OperationsPage({ params, searchParams }: {
   const details = new Map((scheduleResult?.data ?? []).map(row => [row.calendar_item_id, row]));
   const reviewEvent = tab === "schedule" && query.reviewEvent && details.get(query.reviewEvent)?.publication_status !== "canceled"
     ? events.find(event=>event.id===query.reviewEvent && details.has(event.id)) : undefined;
-  const [attendance,callReview] = await Promise.all([
+  const [attendance,callReview,signInReview] = await Promise.all([
     attendanceEvent ? db.rpc("book_event_sign_in", {target_project:projectId,target_event:attendanceEvent.id}) : null,
     reviewEvent ? db.rpc("book_schedule_call_review", {target_project:projectId,target_event:reviewEvent.id}) : null,
+    // Reported conflicts shown beside names on the sign-in sheet. Staff-only; failure just hides the badges.
+    attendanceEvent ? db.rpc("book_schedule_call_review", {target_project:projectId,target_event:attendanceEvent.id}) : null,
   ]);
+  const signInConflicts = new Map((signInReview?.data ? reportedConflicts(signInReview.data as BookCallReview, iso=>productionDateTime(iso,zone)) : [])
+    .map(conflict=>[conflict.person_id,conflict.reasons]));
   const signIn = (attendance?.data ?? []) as SignInPerson[];
   const called = signIn.filter(person=>person.is_called);
   const additionalSignIn = signIn.filter(person=>!person.is_called);
@@ -344,6 +353,7 @@ export default async function OperationsPage({ params, searchParams }: {
           </>}
           <button>Filter</button>
         </form>
+        <p className="callout-panel">Planning a time? <Link href={`/projects/${projectId}/availability`}>Open Company Availability</Link> for a calendar of who reported being unavailable, by day, call or person.</p>
         {callFilterResult?.error && <p role="alert" className="setup-warning">Participant and department filters could not be loaded.</p>}
         {!schedule.length && <p className="muted">No Production Book events match this view.</p>}
         <div className="stacked-form">{schedule.map(event => <details className="assignment-card" key={event.id} id={`book-event-${event.id}`}>
@@ -437,7 +447,7 @@ export default async function OperationsPage({ params, searchParams }: {
       {attendanceEvent && !attendance?.error && <form className="stacked-form" action={saveBookAttendanceAction}>
         <input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="eventId" value={attendanceEvent.id}/>
         {called.length ? <fieldset><legend>Called participants</legend>
-          {called.map(person=><SignInRow key={person.person_id} person={person} zone={zone}/>)}
+          {called.map(person=><SignInRow key={person.person_id} person={person} zone={zone} reported={signInConflicts.get(person.person_id)}/>)}
         </fieldset> : <p>No accepted participants match this event’s calls yet.</p>}
         {additionalSignIn.length > 0 && <details open={additionalSignIn.some(person=>person.status && person.status !== "unmarked")}>
           <summary>Additional production roster</summary>

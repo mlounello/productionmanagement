@@ -261,6 +261,15 @@ B1 and B2 are built; B3 is not started (waiting on the duplicate-link check in `
 - **Automatic call sheets do nothing unless `ENABLE_AUTO_CALL_SHEETS=true`** is set in the environment, and email is blocked unless `DISABLE_OUTBOUND_EMAIL=false` (the repo's existing default is blocked). An optional `AUTO_CALL_SHEET_PROJECT_ALLOWLIST` restricts it to listed productions. With the switch unset, the existing cron makes no database calls for this feature. I have not set any of these variables anywhere.
 - **Schedule-changed flag** is computed in the app by comparing a published sheet's recorded schedule with the current published schedule; it needs no migration. It is covered by unit tests, not yet by a rendered check with real data.
 
+## B4. Attendance status "Conflict" (migration `202612120300_attendance_conflict_status.sql`, NOT APPLIED)
+
+- **Why:** the sign-in sheet needs a "Conflict" status next to Present, Late, Excused absence and Unexcused absence. Today the database accepts only unmarked, present, late, excused, absent and released_early. "Excused absence" and "Unexcused absence" are only new labels for the existing `excused` and `absent` values.
+- **Change:** one allowed-values rule on `production_attendance.status` is widened by one value, in a single atomic statement, added `not valid` and then validated. It touches no other table: **not role acceptance, conflict submissions, or availability.**
+- **Compatibility:** the currently deployed app doesn't know "conflict". If a "conflict" row exists while the old app is live, the old sign-in sheet would show that person as Unmarked, and saving the sheet there would overwrite it. Reports that already captured a "conflict" mark would also not render its label in the old app. Apply the migration and deploy the new code close together, and avoid saving sheets from the old app in between.
+- **Without the migration:** the new code still works. "Conflict" marks fail with a plain message, and every other mark on the sheet saves normally.
+- **Tested** on the disposable local Postgres against a stand-in table with the same definition (constraint swap, existing row kept, bogus values still rejected, rollback). The constraint name `production_attendance_status_check` is Postgres's default for the original inline definition; **not verified on the live table.**
+- **Rollback:** re-label any "conflict" rows to `excused`, then restore the six-value rule (statements are in the file header).
+
 ## Authorization checklist
 
 For each proposal you approve, I'd still ask you to confirm: (1) the exact file I will create under `supabase/migrations/`, (2) that you run it, or explicitly tell me to, and (3) which project it runs against. I will not push the branch, run a migration, change Vercel settings, or add environment variables without that.

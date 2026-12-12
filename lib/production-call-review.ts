@@ -68,3 +68,33 @@ export function reviewCallAvailability(
   }
   return {reviewed,conflicts:[...conflicts].sort()};
 }
+
+export type ReportedConflict = { person_id: string; name: string; reasons: string[] };
+
+/**
+ * Everyone called to an event who has reported unavailability that overlaps their call, or who is also
+ * called to another event at the same time. `toLocal` formats an ISO instant as the production's local
+ * "YYYY-MM-DDTHH:mm". Staff-only data: never send this to participants.
+ */
+export function reportedConflicts(review: BookCallReview, toLocal: (iso: string) => string): ReportedConflict[] {
+  const responses = new Map(review.availability.map(response => [response.person_id, response]));
+  const result: ReportedConflict[] = [];
+  for (const person of review.roster) {
+    const availability = reviewCallAvailability(responses.get(person.person_id), review.calendar, toLocal(person.call_at), toLocal(person.ends_at));
+    const reasons = [
+      ...availability.conflicts.map(conflict => `Reported unavailable · ${conflict}`),
+      ...review.overlaps.filter(other => other.person_id === person.person_id)
+        .map(other => `Also called to ${other.title} at ${toLocal(other.call_at).replace("T", " ")}`),
+    ];
+    if (reasons.length) result.push({ person_id: person.person_id, name: person.full_name, reasons });
+  }
+  return result;
+}
+
+/**
+ * Publishing a draft event with unreviewed conflicts needs an explicit "I've reviewed these" tick.
+ * It is a speed bump, not a block: once acknowledged, publishing always proceeds.
+ */
+export function needsConflictAcknowledgement(input: { wasPublished: boolean; publishing: boolean; conflictCount: number; acknowledged: boolean }) {
+  return input.publishing && !input.wasPublished && input.conflictCount > 0 && !input.acknowledged;
+}

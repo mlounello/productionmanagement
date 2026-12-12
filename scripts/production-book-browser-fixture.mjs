@@ -15,6 +15,7 @@ const fixtureUser = {id:person,aud:"authenticated",role:"authenticated",email:"f
 const requestId = "99999999-9999-4999-8999-999999999999";
 let fixtureAcknowledged = false;
 const starts = new Date(Date.now()+86400000).toISOString();
+const ends = new Date(Date.now()+86400000+3*3600000).toISOString();
 const row = {id:event,title:"Blocking rehearsal",starts_at:starts,ends_at:null,location:"Studio A",status:"planned",updated_at:starts};
 const server = createServer(async (request,response) => {
   const uri = new URL(request.url,"http://localhost");
@@ -81,6 +82,22 @@ const server = createServer(async (request,response) => {
       const input = JSON.parse(raw);
       payload = input.credential_hash===individualHash && input.target_request===requestId && !fixtureAcknowledged;
       if (payload) fixtureAcknowledged=true;
+    }
+    else if (name==="book_event_sign_in") payload = [
+      {person_id:"p1",full_name:"Ana Example",status:null,is_called:true,call_at:starts},
+      {person_id:"p2",full_name:"Ben Example",status:null,is_called:true,call_at:starts},
+      {person_id:"p3",full_name:"Cy Example",status:null,is_called:true,call_at:starts},
+    ];
+    else if (name==="book_schedule_call_review") {
+      // Fake data: Ana reported being unavailable all day; Ben is also called to another event at the same time.
+      const localDate = new Date(starts).toLocaleDateString("en-CA",{timeZone:"America/New_York"});
+      payload = {
+        roster:[["p1","Ana Example"],["p2","Ben Example"],["p3","Cy Example"]].map(([id,name])=>({person_id:id,full_name:name,call_at:starts,ends_at:ends})),
+        overlaps:[{person_id:"p2",event_id:"other-event",title:"Fight call (fake)",call_at:starts}],
+        availability:[{person_id:"p1",windows:[{id:"w1",recurrence_type:"date",event_date:localDate,day_of_week:null,starts_at:"00:00",ends_at:"23:59"}],
+          answers:[{window_id:"w1",availability:"unavailable",unavailable:[]}],one_off:[]}],
+        calendar:null,
+      };
     }
     else if (["get_user_role","has_production_book_permission"].includes(name)) {
       payload = request.headers.authorization==="Bearer fixture-access" ? (name==="get_user_role" ? "admin" : true) : false;

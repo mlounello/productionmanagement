@@ -94,11 +94,12 @@ export const bookGuides: BookGuide[] = [
     "Set the event’s publication to Published and press Save event publication. Until then it’s a draft nobody can see.",
   ], good_to_know: ["Times use your production’s time zone, shown above the form.", "To call something off, set it to Canceled. People will see that it’s off."] },
   { id: "conflicts", title: "Review participant conflicts", who: "Stage managers", summary: "Check who can’t make a rehearsal before you publish it.", steps: [
+    "Planning a time? Open Company Availability (linked from the Schedule tab) for a calendar of who reported being unavailable, by day, call or person.",
     "Open Schedule & operations, on the Schedule tab.",
     "Open an event and press Review calls and conflicts.",
     "Read the Call review. It shows people who reported they’re unavailable and people who are called to overlapping events.",
     "Adjust the time or the people called, then review again.",
-    "Publish when you’re comfortable. You can proceed even if a conflict remains.",
+    "Publish when you’re comfortable. If anyone called has a reported conflict, you’ll be asked to tick “I have reviewed any reported conflicts” first. You can always proceed after that.",
   ], good_to_know: ["Private reasons people gave for being unavailable are not shown.", "Review only covers people with saved calls in this production."] },
   { id: "call-sheets", title: "Create and share a daily call sheet", who: "Stage managers", summary: "Bundle a day’s schedule and notes into one page.", steps: [
     "Publish the day’s events and give them report times first.",
@@ -115,7 +116,7 @@ export const bookGuides: BookGuide[] = [
     "Save. It appears under Resources in the participant Book, marked as opening another site.",
   ], good_to_know: ["Link to a Drive folder instead of single files so new documents appear without changes here.", "ProdMind does not control Drive permissions. Check sharing in Drive so the right people can open the link."] },
   { id: "reports", title: "Manage reports and attendance", who: "Stage managers", summary: "Record what happened and who was there.", steps: [
-    "For attendance, open Schedule & operations → Attendance, choose the event, and mark each person. It works on a phone.",
+    "For attendance, open Schedule & operations → Attendance, choose the event, and mark each person: Present, Late, Excused absence, Unexcused absence, Conflict, or Released early. People with a reported conflict are flagged by their name. It works on a phone.",
     "For a report, open Reports and choose Rehearsal or Performance report.",
     "Fill in the form. Attendance you recorded can be copied in. Save as a draft as often as you like.",
     "Publish to make it the official record. Later changes become a new revision.",

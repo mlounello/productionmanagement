@@ -84,11 +84,12 @@ Written for someone using the Production Book for the first time. This file is g
 
 *For: Stage managers.* Check who can’t make a rehearsal before you publish it.
 
-1. Open Schedule & operations, on the Schedule tab.
-2. Open an event and press Review calls and conflicts.
-3. Read the Call review. It shows people who reported they’re unavailable and people who are called to overlapping events.
-4. Adjust the time or the people called, then review again.
-5. Publish when you’re comfortable. You can proceed even if a conflict remains.
+1. Planning a time? Open Company Availability (linked from the Schedule tab) for a calendar of who reported being unavailable, by day, call or person.
+2. Open Schedule & operations, on the Schedule tab.
+3. Open an event and press Review calls and conflicts.
+4. Read the Call review. It shows people who reported they’re unavailable and people who are called to overlapping events.
+5. Adjust the time or the people called, then review again.
+6. Publish when you’re comfortable. If anyone called has a reported conflict, you’ll be asked to tick “I have reviewed any reported conflicts” first. You can always proceed after that.
 
 **Good to know**
 
@@ -129,7 +130,7 @@ Written for someone using the Production Book for the first time. This file is g
 
 *For: Stage managers.* Record what happened and who was there.
 
-1. For attendance, open Schedule & operations → Attendance, choose the event, and mark each person. It works on a phone.
+1. For attendance, open Schedule & operations → Attendance, choose the event, and mark each person: Present, Late, Excused absence, Unexcused absence, Conflict, or Released early. People with a reported conflict are flagged by their name. It works on a phone.
 2. For a report, open Reports and choose Rehearsal or Performance report.
 3. Fill in the form. Attendance you recorded can be copied in. Save as a draft as often as you like.
 4. Publish to make it the official record. Later changes become a new revision.
