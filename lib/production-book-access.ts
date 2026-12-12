@@ -5,7 +5,7 @@ import { primaryCalls } from "@/lib/production-operations";
 import { eventVisibleThroughCalls } from "@/lib/production-book-call-visibility";
 import { effectiveModuleModes } from "@/lib/production-book-modules";
 
-import { resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
+import { hasBookAssignment, resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
 
 type LinkRow = { id:string;project_id:string;scope_type:"general"|"audience"|"person"|"calendar";audience_id:string|null;person_id:string|null;expires_at:string|null;revoked_at:string|null };
 /** The select string varies (the `module` column exists only after migration 202612120100), so the row type is explicit. */
@@ -69,10 +69,10 @@ async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>,
   ]);
   const now=Date.now();
   const moduleModes = effectiveModuleModes(settings?.participant_modules, moduleRowsError ? null : moduleRows ?? []);
-  const visibleResources=((resources ?? []) as unknown as BookResourceRow[]).filter(resource => visibleBookResource(resource, {
+  const visibleResources=((resources ?? []) as unknown as BookResourceRow[]).filter(resource => hasBookAssignment(resource) && visibleBookResource(resource, {
     visibleTo, departments, personId: link.person_id,
   }));
-  const visibleAnnouncements=(announcements??[]).filter(a=>(!a.expires_at||new Date(a.expires_at).getTime()>now)&&visibleTo(a.audience_ids)&&(link.person_id?!a.person_ids?.length||a.person_ids.includes(link.person_id):!a.person_ids?.length)&&(link.person_id?!a.department||departments.has(a.department):!a.department));
+  const visibleAnnouncements=(announcements??[]).filter(a=>(!a.expires_at||new Date(a.expires_at).getTime()>now)&&hasBookAssignment(a)&&visibleTo(a.audience_ids)&&(link.person_id?!a.person_ids?.length||a.person_ids.includes(link.person_id):!a.person_ids?.length)&&(link.person_id?!a.department||departments.has(a.department):!a.department));
   const eventCandidates=sections.has("schedule") || sections.has("call-sheets") ? (eventDetails??[]).filter(e=>visibleTo(e.audience_ids)) : [];
   const canSeeCall = (c: {target_type:string;target_id:string|null;target_key:string}) => {
     if (link.person_id) return callTargetsPerson(c,{personId:link.person_id,roleIds,roleGroups,departments,audienceIds});
@@ -90,7 +90,7 @@ async function loadLinkData(admin: ReturnType<typeof createSupabaseAdminClient>,
   const eventIds=new Set(visibleEvents.map(e=>e.calendar_item_id));
   const matchingCalls=(calls??[]).filter(c=>eventIds.has(c.calendar_item_id) && canSeeCall(c));
   const scopedCalls = link.person_id ? primaryCalls(matchingCalls) : matchingCalls;
-  const visibleSheets = sections.has("call-sheets") ? (callSheets ?? []).filter(sheet => visibleTo(sheet.audience_ids)).map(sheet => {
+  const visibleSheets = sections.has("call-sheets") ? (callSheets ?? []).filter(sheet => hasBookAssignment(sheet) && visibleTo(sheet.audience_ids)).map(sheet => {
     const snapshot = Array.isArray(sheet.schedule_snapshot) ? sheet.schedule_snapshot as SnapshotEvent[] : null;
     // Revalidate event visibility on every request, even for a historical snapshot.
     return { ...sheet,

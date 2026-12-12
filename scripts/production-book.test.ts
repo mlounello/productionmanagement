@@ -23,7 +23,7 @@ test("ICS exports stable UIDs and cancellations", () => {
 });
 
 // @ts-expect-error Node's built-in TypeScript loader requires the extension.
-import { isStaffBookMaterial, resolveBookVisibility, visibleBookResource } from "../lib/production-book-visibility.ts";
+import { hasBookAssignment, isStaffBookMaterial, resolveBookVisibility, visibleBookResource } from "../lib/production-book-visibility.ts";
 
 test("group inheritance does not share cast resources with crew or bypass module switches", () => {
   const audience = (id: string, role_groups: string[], sections: string[]) =>
@@ -86,4 +86,11 @@ test("production names preserve the chosen surname and support a single name", (
   const legacy = {display_name:"",full_name:"Legacy name",preferred_name:"Legacy"};
   assert.equal(confirmedProductionName(legacy),"");
   assert.equal(productionRosterName(legacy,"abc123456"),"Name pending · 123456");
+});
+
+test("items with no audience, person or department are assigned to nobody", () => {
+  assert.equal(hasBookAssignment({audience_ids:[],person_ids:[],department:""}), false);
+  assert.equal(hasBookAssignment({audience_ids:["a"],person_ids:[],department:""}), true);
+  assert.equal(hasBookAssignment({audience_ids:[],person_ids:["p"],department:""}), true);
+  assert.equal(hasBookAssignment({audience_ids:[],person_ids:[],department:"Scenic"}), true);
 });

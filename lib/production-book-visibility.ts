@@ -69,3 +69,9 @@ export type FaceSheetEntry = {
 export function isStaffBookMaterial(name: string, category: string) {
   return /meeting[\s_/-]+minutes|rehearsal[\s_/-]+reports?/i.test(`${name} ${category}`);
 }
+
+// Resources, announcements and call sheets are shown only to people they were assigned to:
+// at least one audience, or a specific person or department. An empty assignment shows to nobody.
+export function hasBookAssignment(item: { audience_ids?: readonly string[] | null; person_ids?: readonly string[] | null; department?: string | null }) {
+  return Boolean(item.audience_ids?.length || item.person_ids?.length || item.department);
+}

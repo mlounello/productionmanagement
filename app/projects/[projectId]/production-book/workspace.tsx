@@ -14,7 +14,7 @@ import { bookChecklist } from "@/lib/production-book-checklist";
 import { bookSections, productionDateTime } from "@/lib/production-operations";
 import { sheetNeedsReview } from "@/lib/production-book-auto-sheets-core";
 import { effectiveModuleModes, legacyModules, moduleModeLabels, moduleModes as allModuleModes } from "@/lib/production-book-modules";
-import { bookGroupName, bookSectionLabels, resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
+import { bookGroupName, bookSectionLabels, hasBookAssignment, resolveBookVisibility, visibleBookResource, type FaceSheetEntry } from "@/lib/production-book-visibility";
 import { ProductionDisplayNameFields } from "@/components/production-display-name-fields";
 import { ProductionBookDirectory } from "@/components/production-book-directory";
 import { attendanceStatusLabels, reportAttendanceSnapshot } from "@/lib/production-attendance";
@@ -208,13 +208,13 @@ export async function ProductionBookWorkspace({projectId,query,view="home"}: {
     audience_ids:item.audience_ids, person_ids:item.person_ids ?? [], department:item.department ?? "",
   }, {visibleTo:groupScope.visibleTo, departments:departmentsToPreview, personId:previewPerson?.id});
   const groupItems: {section:string;items:{name:string;audiences:string[]}[]}[] = [
-    {section:"resources", items:(resources ?? []).filter(item=>item.active && !item.staff_only && canPreviewItem(item)).map(item=>({name:item.name,audiences:item.audience_ids}))},
-    {section:"announcements", items:(announcements ?? []).filter(item=>item.status==="published" && (!item.expires_at || Date.parse(item.expires_at)>Date.now()) && canPreviewItem(item)).map(item=>({name:item.title,audiences:item.audience_ids}))},
+    {section:"resources", items:(resources ?? []).filter(item=>item.active && !item.staff_only && hasBookAssignment(item) && canPreviewItem(item)).map(item=>({name:item.name,audiences:item.audience_ids}))},
+    {section:"announcements", items:(announcements ?? []).filter(item=>item.status==="published" && (!item.expires_at || Date.parse(item.expires_at)>Date.now()) && hasBookAssignment(item) && canPreviewItem(item)).map(item=>({name:item.title,audiences:item.audience_ids}))},
     {section:"schedule", items:(details ?? []).filter(item=>["published","canceled"].includes(item.publication_status) && canPreviewItem(item)).flatMap(item=>{
       const event=(events ?? []).find(event=>event.id===item.calendar_item_id);
       return event ? [{name:event.title,audiences:item.audience_ids}] : [];
     })},
-    {section:"call-sheets", items:(bookSheets ?? []).filter(item=>item.status==="published" && canPreviewItem(item)).map(item=>({name:item.title,audiences:item.audience_ids}))},
+    {section:"call-sheets", items:(bookSheets ?? []).filter(item=>item.status==="published" && hasBookAssignment(item) && canPreviewItem(item)).map(item=>({name:item.title,audiences:item.audience_ids}))},
   ];
   const faceRows = new Map<string, FaceSheetEntry>();
   const nameEditors = new Map<string, {
