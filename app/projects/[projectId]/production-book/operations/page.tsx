@@ -368,6 +368,8 @@ export default async function OperationsPage({ params, searchParams }: {
       <div className="section-heading"><div><p className="eyebrow">From your production schedule</p><h2>Rehearsals and show dates you already set up</h2>
         <p className="muted">This list comes straight from Schedule &amp; Conflicts. Change dates there, not here. Press “Add calls” to choose who is called on a day. Nothing is shown to participants until you publish it.</p></div>
         <Link className="button secondary" href={`/projects/${projectId}/conflicts`}>Edit production schedule</Link></div>
+      {(responseRows?.error || assignmentRows?.error || windowRows?.error) ? <p className="setup-warning">Availability could not be loaded: {(responseRows?.error ?? assignmentRows?.error ?? windowRows?.error)?.message}</p> :
+        <p className="muted">Colors use {[...castPeople.values()].filter(person=>person.roleGroups.includes("cast")).length} cast members and {planResponses.length} submitted availability answers.</p>}
       {!planDays.length ? <p className="empty-state">No production schedule yet. Add your rehearsal days and show dates under Schedule &amp; Conflicts and they will appear here.</p> :
       <div className="compact-list">{upcomingPlan.slice(0,60).map(day=>{
         const done = occurrenceHasEvent(day,eventStarts);
