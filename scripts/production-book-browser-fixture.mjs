@@ -53,7 +53,16 @@ const server = createServer(async (request,response) => {
     ],
     role_assignments:[{person_id:person,status:"accepted",role_id:"fixture-role",
       people:{id:person,full_name:"Fixture Student",preferred_name:"Alex"},project_roles:{role_group:"cast",department:"Performance",name:"Cast"}
-    }],
+    },
+    {person_id:"p1",status:"accepted",people:{display_name:"Ana Example"},project_roles:{role_group:"cast",name:"Cast"}},
+    {person_id:"p2",status:"accepted",people:{display_name:"Ben Example"},project_roles:{role_group:"cast",name:"Cast"}},
+    {person_id:"p3",status:"accepted",people:{display_name:"Cy Example"},project_roles:{role_group:"cast",name:"Cast"}}],
+    casting_offers:[],
+    rehearsal_conflict_responses:[1,2,3].map(n=>({id:"r"+n,person_id:"p"+n,source_type:"manual",source_id:"x",submitted_at:"2026-12-01T00:00:00Z",general_notes:"",
+      responses:[
+        {window_id:"11111111-1111-4111-8111-111111111111",availability:"fully_available",unavailable_reason:"",unavailable:[],preference_enabled:false,preference_start:"",preference_end:"",preference_notes:""},
+        {window_id:"22222222-2222-4222-8222-222222222222",availability:"unavailable",unavailable_reason:"",unavailable:[],preference_enabled:false,preference_start:"",preference_end:"",preference_notes:""}],
+      one_off_conflicts:n===1?[{window_id:"11111111-1111-4111-8111-111111111111",occurrence_date:"2027-01-11",availability:"unavailable",unavailable_reason:"Class",unavailable:[]}]:[]})),
     production_book_resources:[
       {id:"fixture-handbook",name:"Rehearsal handbook",category:"Rehearsal",url:"https://example.test/handbook",description:"What to bring",audience_ids:[],person_ids:[],department:"",active:true},
       {id:"fixture-hidden-resource",name:"Restricted fixture resource",audience_ids:["other-audience"],person_ids:[],department:""},

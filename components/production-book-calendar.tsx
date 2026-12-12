@@ -4,22 +4,55 @@ import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/daygrid";
 import timeGridPlugin from "@fullcalendar/timegrid";
 
-export function ProductionBookCalendar({ events, zone }: {
-  events: Array<{id:string; title:string; start:string; end?:string; canceled:boolean}>; zone:string;
+const tones = {
+  green: { color: "#006b54", text: "#ffffff" }, gold: { color: "#fcc917", text: "#1f2937" },
+  red: { color: "#b01c2e", text: "#ffffff" }, none: { color: "#6b7280", text: "#ffffff" },
+} as const;
+type Tone = keyof typeof tones;
+
+export function ProductionBookCalendar({ events, planned = [], zone }: {
+  events: Array<{id:string; title:string; start:string; end?:string; canceled:boolean; tone?:Tone; status?:string}>;
+  planned?: Array<{id:string; title:string; start:string; end?:string; tone:Tone; status:string}>; zone:string;
 }) {
   return <div className="panel">
     <h2>Production calendar</h2>
-    <p className="muted">Calendar times use {zone}. Select an event to open its editing controls below.</p>
+    <p className="muted">Calendar times use {zone}. An outlined day is on your production schedule and has no calls yet; a filled day has calls added. Select a day to continue.</p>
+    <p className="book-calendar-legend" aria-label="Color key">
+      <span><i style={{background:tones.green.color}}/>Everyone who answered is available</span>
+      <span><i style={{background:tones.gold.color}}/>Someone has a conflict</span>
+      <span><i style={{background:tones.red.color}}/>Nobody available</span>
+      <span><i style={{background:tones.none.color}}/>No answers yet</span>
+    </p>
     <FullCalendar
       plugins={[dayGridPlugin,timeGridPlugin]}
       timeZone="UTC"
-      initialDate={events[0]?.start}
+      initialDate={(events[0] ?? planned[0])?.start}
       initialView="dayGridMonth"
       headerToolbar={{left:"prev,next today",center:"title",right:"dayGridMonth,timeGridWeek,timeGridDay"}}
       height="auto"
-      events={events.map(event => ({id:event.id,title:event.canceled ? `Canceled: ${event.title}` : event.title,
-        start:event.start+"Z",end:event.end ? event.end+"Z" : undefined,color:event.canceled ? "#6b7280" : "#145747"}))}
+      eventDisplay="block"
+      eventDidMount={info => {
+        const summary = String(info.event.extendedProps.summary ?? "");
+        if (summary) { info.el.setAttribute("title", `${info.event.title}: ${summary}`); info.el.setAttribute("aria-label", `${info.event.title}. ${summary}`); }
+      }}
+      events={[
+        // Calls added: filled. Colored by availability when it is known.
+        ...events.map(event => {
+          const tone = event.tone ? tones[event.tone] : { color: "#145747", text: "#ffffff" };
+          return {id:event.id,title:event.canceled ? `Canceled: ${event.title}` : event.title,extendedProps:{summary:event.canceled ? "Canceled" : `Calls added${event.status ? ` — ${event.status}` : ""}`},
+            start:event.start+"Z",end:event.end ? event.end+"Z" : undefined,
+            backgroundColor:event.canceled ? "#6b7280" : tone.color,borderColor:event.canceled ? "#6b7280" : tone.color,textColor:event.canceled ? "#ffffff" : tone.text};
+        }),
+        // No calls yet: outline only.
+        ...planned.map(day => ({id:`plan:${day.id}`,title:day.title,extendedProps:{summary:`No calls yet — ${day.status}`},start:day.start+"Z",end:day.end ? day.end+"Z" : undefined,
+          backgroundColor:"#ffffff",borderColor:tones[day.tone].color,textColor:"#1f2937",classNames:["book-planned-day"]})),
+      ]}
       eventClick={info => {
+        if (info.event.id.startsWith("plan:")) {
+          const row = document.getElementById(`plan-${info.event.id.slice(5)}`);
+          row?.scrollIntoView({block:"center"}); row?.querySelector("button")?.focus({preventScroll:true});
+          return;
+        }
         const detail = document.getElementById(`book-event-${info.event.id}`);
         if (detail instanceof HTMLDetailsElement) {
           detail.open = true;

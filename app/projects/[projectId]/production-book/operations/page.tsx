@@ -14,7 +14,9 @@ import { bookEditorPermissions, bookReportTypes, bookSections, productionDateTim
 import { formatGroupCallOffset, productionSchedulePattern } from "@/lib/production-schedule-pattern";
 import { showKindLabels, showPhaseLabels } from "@/lib/production-show-running";
 import { occurrenceHasEvent, scheduleOccurrences, type ScheduleWindow } from "@/lib/production-schedule-occurrences";
-import { scheduleCategoryLabels, type ScheduleCategory } from "@/lib/rehearsal-conflicts";
+import { buildCompanyAvailabilityCalls, type CompanyAvailabilityPerson, type CompanyAvailabilityResponse } from "@/lib/company-availability";
+import { summarizeDay, dayToneColors, type DaySummary } from "@/lib/production-day-status";
+import { scheduleCategoryLabels, type ConflictCalendarSnapshot, type ConflictWindowSnapshot, type ScheduleCategory } from "@/lib/rehearsal-conflicts";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { addCallsToScheduleDayAction, addMeetingActionItem, applyBookPresetAction, applySchedulePatternAction, changeBookPermissionAction, completeMeetingActionItem, saveAudienceAction, saveAudienceMembersAction, saveBookAttendanceAction, saveBookPresetAction, saveBookReportConfigurationAction, saveContactSharingAction, saveMeetingAction, saveReportChoicesAction, saveScheduleAction, saveSchedulePatternAction, setBookEmailUpdatesAction } from "./actions";
 
@@ -310,12 +312,33 @@ export default async function OperationsPage({ params, searchParams }: {
       .not("configuration->schedule_pattern","is",null).order("name").limit(50) : null,
     tab === "schedule" ? db.rpc("has_production_book_permission",{target_project_id:projectId,requested:"manage_calls"}) : null,
   ]);
-  const [windowRows, calendarRow] = tab === "schedule" ? await Promise.all([
-    db.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,active,schedule_category,location,applies_to").eq("project_id",projectId).eq("active",true),
+  const [windowRows, calendarRow, responseRows, assignmentRows, offerRows] = tab === "schedule" ? await Promise.all([
+    db.from("project_conflict_windows").select("id,label,recurrence_type,day_of_week,event_date,starts_at,ends_at,call_type,max_call_minutes,collect_preferences,applies_to,required,instructions,schedule_category,location,include_in_audition,active").eq("project_id",projectId).eq("active",true),
     db.from("project_conflict_calendars").select("starts_on,ends_on,excluded_dates").eq("project_id",projectId).maybeSingle(),
-  ]) : [null,null];
+    db.from("rehearsal_conflict_responses").select("id,person_id,source_type,source_id,responses,one_off_conflicts,general_notes,submitted_at").eq("project_id",projectId).order("submitted_at",{ascending:false}),
+    db.from("role_assignments").select("person_id,people(display_name,email),project_roles(name,role_group)").eq("project_id",projectId).eq("status","accepted"),
+    db.from("casting_offers").select("id,status").eq("project_id",projectId),
+  ]) : [null,null,null,null,null];
   const eventStarts = events.map(event=>productionDateTime(event.starts_at,zone));
-  const planDays = scheduleOccurrences((windowRows?.data ?? []) as ScheduleWindow[], calendarRow?.data ?? null);
+  const planWindows = (windowRows?.data ?? []) as unknown as ConflictWindowSnapshot[];
+  const planCalendar = (calendarRow?.data ?? null) as ConflictCalendarSnapshot;
+  const planDays = scheduleOccurrences(planWindows as unknown as ScheduleWindow[], planCalendar);
+  // Same cast roster and answers the Company Availability page uses.
+  const castPeople = new Map<string,CompanyAvailabilityPerson>();
+  for (const row of (assignmentRows?.data ?? []) as unknown as Array<{person_id:string;people:{display_name:string;email:string}|null;project_roles:{name:string;role_group:string}|null}>) {
+    if (!row.people || !row.project_roles) continue;
+    const current = castPeople.get(row.person_id) ?? {id:row.person_id,name:productionRosterName(row.people,row.person_id),email:row.people.email||"",roles:[],roleGroups:[]};
+    if (!current.roles.includes(row.project_roles.name)) current.roles.push(row.project_roles.name);
+    if (!current.roleGroups.includes(row.project_roles.role_group)) current.roleGroups.push(row.project_roles.role_group);
+    castPeople.set(row.person_id,current);
+  }
+  const activeOffers = new Set((offerRows?.data ?? []).filter(offer=>offer.status!=="superseded").map(offer=>offer.id));
+  const planResponses = ((responseRows?.data ?? []) as unknown as CompanyAvailabilityResponse[]).filter(response=>response.source_type!=="casting_offer"||activeOffers.has(response.source_id));
+  const daySummaries = new Map<string,DaySummary>();
+  if (tab === "schedule") {
+    const calls = buildCompanyAvailabilityCalls({windows:planWindows,calendar:planCalendar,people:[...castPeople.values()].filter(person=>person.roleGroups.includes("cast")),responses:planResponses,showNotes:false});
+    for (const call of calls) daySummaries.set(call.key,summarizeDay(call.people));
+  }
   const todayLocal = productionDateTime(new Date().toISOString(),zone).slice(0,10);
   const upcomingPlan = planDays.filter(day=>day.date >= todayLocal);
   const memberNames = new Map<string,string>();
@@ -333,10 +356,14 @@ export default async function OperationsPage({ params, searchParams }: {
       {available.filter(item=>item!=="meetings" || enabledReports.includes("meeting")).map(section => <Link aria-current={tab === section ? "page" : undefined} className={tab === section ? "active" : ""} key={section} href={`?tab=${section}`}>{section[0].toUpperCase() + section.slice(1)}</Link>)}
     </nav>
     <FeedbackBanner error={query.error} success={query.success}/>
-    {tab === "schedule" && <ProductionBookCalendar zone={zone} events={schedule.map(event=>({
-      id:event.id,title:event.title,start:productionDateTime(event.starts_at,zone),
-      end:productionDateTime(event.ends_at,zone) || undefined,canceled:event.publication_status==="canceled",
-    }))}/>}
+    {tab === "schedule" && <ProductionBookCalendar zone={zone} events={schedule.map(event=>{
+      const day = planDays.find(item=>item.date+"T"+item.start===productionDateTime(event.starts_at,zone));
+      return {id:event.id,title:event.title,start:productionDateTime(event.starts_at,zone),
+        end:productionDateTime(event.ends_at,zone) || undefined,canceled:event.publication_status==="canceled",
+        tone:day ? daySummaries.get(day.key)?.tone : undefined, status:day ? daySummaries.get(day.key)?.label : undefined};
+    })} planned={upcomingPlan.filter(day=>!occurrenceHasEvent(day,eventStarts)).map(day=>({
+      id:day.key,title:day.title,start:`${day.date}T${day.start}`,end:`${day.date}T${day.end}`,
+      tone:daySummaries.get(day.key)?.tone ?? "none",status:daySummaries.get(day.key)?.label ?? "No availability answers yet"}))}/>}
     {tab === "schedule" && <section className="panel" id="production-schedule-days">
       <div className="section-heading"><div><p className="eyebrow">From your production schedule</p><h2>Rehearsals and show dates you already set up</h2>
         <p className="muted">This list comes straight from Schedule &amp; Conflicts. Change dates there, not here. Press “Add calls” to choose who is called on a day. Nothing is shown to participants until you publish it.</p></div>
@@ -344,8 +371,10 @@ export default async function OperationsPage({ params, searchParams }: {
       {!planDays.length ? <p className="empty-state">No production schedule yet. Add your rehearsal days and show dates under Schedule &amp; Conflicts and they will appear here.</p> :
       <div className="compact-list">{upcomingPlan.slice(0,60).map(day=>{
         const done = occurrenceHasEvent(day,eventStarts);
-        return <div className="compact-row" key={day.key}>
-          <div><strong>{day.title}</strong><span>{day.date} · {day.start}–{day.end}{day.location ? ` · ${day.location}` : ""} · {scheduleCategoryLabels[day.category as ScheduleCategory] ?? day.category}</span></div>
+        const summary = daySummaries.get(day.key);
+        return <div className="compact-row" id={`plan-${day.key}`} key={day.key}>
+          <div><strong>{day.title}</strong><span>{day.date} · {day.start}–{day.end}{day.location ? ` · ${day.location}` : ""} · {scheduleCategoryLabels[day.category as ScheduleCategory] ?? day.category}</span>
+            {summary && <span className="day-status" data-tone={summary.tone}><i aria-hidden="true" style={{background:dayToneColors[summary.tone].color}}/>{summary.label}</span>}</div>
           {done ? <span className="status-pill">Calls added</span> :
             <form action={addCallsToScheduleDayAction}><input type="hidden" name="projectId" value={projectId}/><input type="hidden" name="windowId" value={day.key.split(":")[0]}/><input type="hidden" name="date" value={day.date}/><button className="button secondary" type="submit">Add calls</button></form>}
         </div>;})}
